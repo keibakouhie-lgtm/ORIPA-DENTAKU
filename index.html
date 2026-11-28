@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- BUILD: 2026-11-10T14:32:08+09:00 -->
+<!-- BUILD: 2026-11-28T17:34:43+09:00 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>トレぴ店舗管理システム</title>
@@ -45,7 +45,7 @@
   // ============================================================
   // BUILD_TIME — 新しい HTML をビルドするたび書き換わる
   // ============================================================
-  var BUILD_TIME = "2026-11-10T14:32:08+09:00";
+  var BUILD_TIME = "2026-11-28T17:34:43+09:00";
   window.__APP_BUILD_TIME = BUILD_TIME;
 
   // ============================================================
@@ -421,7 +421,7 @@
 </script>
 <!-- APP_START -->
 <script id="__app_jsx" type="text/plain">
-const { useState, useEffect, useMemo, useCallback } = React;
+const { useState, useEffect, useMemo, useCallback, useRef } = React;
 
 function makeIcon(paths) {
   return function Icon({ size = 16, color = "currentColor", style, className, strokeWidth = 2 }) {
@@ -769,6 +769,7 @@ const newOripa = (n) => ({
   lastOne: { enabled: false, name: "ラストワン賞", amount: 0 },
   minGuarantee: { enabled: false, amount: 0, applyToAll: false, targetRate: 0 },
   foreignPctOffset: -3, // 外国人向け自動計算: 封入額×(100+offset)%  (-3=3%引き)
+  createdAt: Date.now(),
 });
 
 // Compute foreign price for a tier: explicit amountForeign wins; otherwise amount × (1 + offset/100).
@@ -1330,8 +1331,17 @@ function computeTotals(logSlice, guaranteeAmount = 0) {
   const totalSpent = draws.reduce((a, e) => a + e.cost, 0);
   const totalWinAmount = wins.reduce((a, e) => a + e.amount, 0);
 
+  // 持ち帰り(takeHome: true) → 現金払い出し 0(カードだけ渡す、店は現金もらう)
+  // 投げ(takeHome: false) → 現金として払い出す(店は現金を客に渡す)
+  // 互換性のため: takeHome 未設定の既存データは「投げ」扱い(=今まで通りの現金払い出し)
+  const takeHomeWins = wins.filter((e) => e.takeHome === true);
+  const throwWins = wins.filter((e) => e.takeHome !== true);
+  const cardPayoutFromWins = takeHomeWins.reduce((a, e) => a + (Number(e.amount) || 0), 0);
+  const cashPayoutFromWins = throwWins.reduce((a, e) => a + (Number(e.amount) || 0), 0);
+
   // every draw that isn't a named win is assumed to be a "hazure" card, and by default
   // everyone trades it in for the guaranteed amount - unless marked otherwise below.
+  // ハズレの「未消化」= 持ち帰り扱い(現金でなくカードそのもの)
   const hazureTotalCount = Math.max(0, draws.length - wins.length);
   const adjustments = logSlice.filter((e) => e.type === "hazureNotRedeemed");
   const lastAdjustment = adjustments.length ? adjustments[adjustments.length - 1] : null;
@@ -1340,6 +1350,11 @@ function computeTotals(logSlice, guaranteeAmount = 0) {
   const totalHazureAmount = hazureRedeemedCount * guaranteeAmount;
 
   const totalPayout = totalWinAmount + totalHazureAmount;
+  // 現金払い出し: 投げの win + 消化したハズレの補償(ハズレ消化は現金払い出し扱い)
+  const cashPayout = cashPayoutFromWins + totalHazureAmount;
+  // 持ち帰り(カード)相当: 持ち帰りの win のみ
+  const cardPayout = cardPayoutFromWins;
+
   return {
     drawCount: draws.length,
     winCount: wins.length,
@@ -1350,7 +1365,10 @@ function computeTotals(logSlice, guaranteeAmount = 0) {
     totalWinAmount,
     totalHazureAmount,
     totalPayout,
-    diff: totalPayout - totalSpent, // customer-facing profit/loss
+    cashPayout,
+    cardPayout,
+    diff: totalPayout - totalSpent, // customer-facing profit/loss (全体)
+    cashDiff: cashPayout - totalSpent, // customer-facing cash P&L(持ち帰りを除く)
     shopProfit: totalSpent - totalPayout, // store-facing profit
     recoveryRate: totalSpent > 0 ? (totalPayout / totalSpent) * 100 : null, // 回収率
   };
@@ -2362,6 +2380,7 @@ function OripaCalculator() {
       tiers: dupTiers,
       lastOne: { ...srcLastOne },
       minGuarantee: { ...srcMinGuarantee },
+      createdAt: Date.now(),
     };
     saveOripaList([...oripaList, copy]);
     setLogsById((prev) => ({ ...prev, [copy.id]: [] }));
@@ -2493,6 +2512,43 @@ function OripaCalculator() {
   const saveStaff = (list) => { setStaff(list); window.storage.set("oripa:staff", JSON.stringify(list), true).catch(() => {}); };
   const saveShiftRequests = (list) => { setShiftRequests(list); window.storage.set("oripa:shiftRequests", JSON.stringify(list), true).catch(() => {}); };
   const saveConfirmedShifts = (list) => { setConfirmedShifts(list); window.storage.set("oripa:confirmedShifts", JSON.stringify(list), true).catch(() => {}); };
+
+  // 【マイグレーション】: 既存の shift 希望提出を全て確定シフトに自動反映する(一度だけ)。
+  // 自動反映機能が追加される前の旧データを救済するため。
+  const shiftMigratedRef = useRef(false);
+  useEffect(() => {
+    if (shiftMigratedRef.current) return;
+    if (shiftRequests.length === 0) return;
+    shiftMigratedRef.current = true;
+    let next = [...confirmedShifts];
+    let changed = false;
+    for (const req of shiftRequests) {
+      const period = req.periodStart;
+      const existing = next.find((c) => c.periodStart === period);
+      const existingEntries = existing ? existing.entries : [];
+      const missing = (req.entries || [])
+        .filter((e) => e && (e.start || e.end))
+        .filter((e) => !existingEntries.some((ce) => ce.staffId === req.staffId && ce.date === e.date))
+        .map((e) => ({
+          staffId: req.staffId,
+          staffName: req.staffName,
+          date: e.date,
+          start: e.start || "",
+          end: e.end || "",
+          note: e.note || "",
+        }));
+      if (missing.length === 0) continue;
+      changed = true;
+      if (existing) {
+        next = next.map((c) => c.periodStart === period
+          ? { ...c, entries: [...c.entries, ...missing], publishedAt: Date.now() }
+          : c);
+      } else {
+        next = [...next, { id: uid(), periodStart: period, entries: missing, publishedAt: Date.now() }];
+      }
+    }
+    if (changed) saveConfirmedShifts(next);
+  }, [shiftRequests, confirmedShifts]);
   const saveTimePunches = (list) => { setTimePunches(list); window.storage.set("oripa:timePunches", JSON.stringify(list), true).catch(() => {}); };
   const saveStoreGeo = (obj) => { setStoreGeo(obj); window.storage.set("oripa:storeGeo", JSON.stringify(obj), true).catch(() => {}); };
 
@@ -2641,7 +2697,7 @@ function OripaCalculator() {
     }));
   };
 
-  const startSession = (customerName, oripaId, isForeign, showDetails, staffId) => {
+  const startSession = (customerName, oripaId, isForeign, showDetails, staffId, paymentMode, prepaidAmount) => {
     const trimmed = (customerName || "").trim();
     if (!trimmed || !oripaId) return;
     const oripa = oripaList.find((o) => o.id === oripaId);
@@ -2672,6 +2728,8 @@ function OripaCalculator() {
       staffId: staffMember ? staffMember.id : null,
       staffName: staffMember ? staffMember.name : "",
       staffAssignments: initialAssignment,
+      paymentMode: paymentMode === "pre" ? "pre" : "post", // 後払い既定
+      prepaidAmount: paymentMode === "pre" ? (Number(prepaidAmount) || 0) : 0,
       startTs: now,
       endTs: null,
     };
@@ -2684,6 +2742,22 @@ function OripaCalculator() {
   };
   const reopenSession = (sessionId) => {
     saveSessions(sessions.map((s) => (s.id === sessionId ? { ...s, endTs: null } : s)));
+  };
+  // 先払いセッションの支払い済み金額を更新(+加算)
+  const addPrepaidAmount = (sessionId, deltaAmount) => {
+    const delta = Number(deltaAmount) || 0;
+    if (!delta) return;
+    saveSessions(sessions.map((s) => {
+      if (s.id !== sessionId) return s;
+      const current = Number(s.prepaidAmount) || 0;
+      const next = Math.max(0, current + delta);
+      return { ...s, prepaidAmount: next, paymentMode: "pre" };
+    }));
+  };
+  // 先払いセッションの支払い済み金額を直接セット
+  const setPrepaidAmount = (sessionId, amount) => {
+    const value = Math.max(0, Number(amount) || 0);
+    saveSessions(sessions.map((s) => (s.id === sessionId ? { ...s, prepaidAmount: value, paymentMode: "pre" } : s)));
   };
   const assignSessionStaff = (sessionId, staffId) => {
     const staffMember = staff.find((st) => st.id === staffId);
@@ -2744,11 +2818,21 @@ function OripaCalculator() {
     const amount = session.isForeign
       ? foreignPriceOf(oripa, tier)
       : Number(tier.amount) || 0;
+    // takeHome: true=持ち帰り(カード、現金払い出しなし), false=投げ(現金払い出し)
+    // 既定: 投げ(false)
+    const takeHome = (tier && typeof tier.__takeHome === "boolean") ? tier.__takeHome : false;
     appendLog(session.oripaId, [
-      { id: uid(), type: "win", ts: Date.now(), name: tier.name, amount: amount, tierId: tier.id, sessionId: session.id },
+      { id: uid(), type: "win", ts: Date.now(), name: tier.name, amount: amount, tierId: tier.id, sessionId: session.id, takeHome: takeHome },
     ]);
     playWinSound(); // あたり当選の音
     fireStamp("win");
+  };
+  // 持ち帰り↔投げ の切り替え(獲得履歴から事後変更)
+  const setEntryTakeHome = (oripaId, entryId, takeHome) => {
+    const list = logsById[oripaId] || [];
+    const next = list.map((e) => (e.id === entryId && e.type === "win" ? { ...e, takeHome: !!takeHome } : e));
+    setLogsById((prev) => ({ ...prev, [oripaId]: next }));
+    try { window.storage.set(`oripa:log:${oripaId}`, JSON.stringify(next), true); } catch (e) {}
   };
   const setSessionHazureNotRedeemed = (session, count) => {
     appendLog(session.oripaId, [{ id: uid(), type: "hazureNotRedeemed", ts: Date.now(), count: Number(count) || 0, sessionId: session.id }]);
@@ -2832,6 +2916,9 @@ function OripaCalculator() {
             undoLastSessionEntry={undoLastSessionEntry}
             deleteSessionLogEntry={deleteSessionLogEntry}
             assignSessionStaff={assignSessionStaff}
+            addPrepaidAmount={addPrepaidAmount}
+            setPrepaidAmount={setPrepaidAmount}
+            setEntryTakeHome={setEntryTakeHome}
             lastSettledAt={lastSettledAt}
           />
         )}
@@ -3798,7 +3885,7 @@ function StoreShell({
 }
 
 // ---------- STORE: 営業中のお客様管理 ----------
-function ActiveCustomers({ oripaList, logsById, sessions, customers, staff = [], startSession, endSession, reopenSession, recordSessionDraw, recordSessionWin, setSessionHazureNotRedeemed, undoLastSessionEntry, deleteSessionLogEntry, assignSessionStaff, lastSettledAt = 0 }) {
+function ActiveCustomers({ oripaList, logsById, sessions, customers, staff = [], startSession, endSession, reopenSession, recordSessionDraw, recordSessionWin, setSessionHazureNotRedeemed, undoLastSessionEntry, deleteSessionLogEntry, assignSessionStaff, addPrepaidAmount, setPrepaidAmount, setEntryTakeHome, lastSettledAt = 0 }) {
   const [formOpen, setFormOpen] = useState(false);
   const [name, setName] = useState("");
   const [showSuggestions, setShowSuggestions] = useState(false);
@@ -3806,6 +3893,8 @@ function ActiveCustomers({ oripaList, logsById, sessions, customers, staff = [],
   const [isForeign, setIsForeign] = useState(false);
   // 全お客さんに常に詳細表示する運用に変更したため showDetails/hidden toggle は廃止
   const [staffId, setStaffId] = useState("");
+  // 支払方法: "post"=後払い(既定), "pre"=先払い
+  const [paymentMode, setPaymentMode] = useState("post");
   const [showEndedNames, setShowEndedNames] = useState(false);
   const [showEndedList, setShowEndedList] = useState(false);
   // 終了済みお客様の個別クリア用。Firestore に同期して他端末でも反映。
@@ -3878,10 +3967,12 @@ function ActiveCustomers({ oripaList, logsById, sessions, customers, staff = [],
 
   const submit = () => {
     if (!name.trim() || !oripaId) return;
-    startSession(name, oripaId, isForeign, true, staffId || null);
+    // 先払いでも開始時点は 0。支払い済み金額はセッション画面から追加する運用。
+    startSession(name, oripaId, isForeign, true, staffId || null, paymentMode, 0);
     setName("");
     setIsForeign(false);
     setShowSuggestions(false);
+    setPaymentMode("post");
     setFormOpen(false);
   };
 
@@ -3975,6 +4066,30 @@ function ActiveCustomers({ oripaList, logsById, sessions, customers, staff = [],
           </div>
 
           <div>
+            <label style={labelStyle}>支払方法</label>
+            <div className="flex gap-2">
+              {[
+                ["post", "後払い"],
+                ["pre", "先払い"],
+              ].map(([v, l]) => (
+                <button
+                  key={v}
+                  onClick={() => { setPaymentMode(v); setShowSuggestions(false); }}
+                  className="press flex-1 rounded-lg py-2"
+                  style={{ background: paymentMode === v ? C.gold : C.surfaceAlt, color: paymentMode === v ? C.ink : C.muted, fontSize: 12, fontWeight: 700 }}
+                >
+                  {l}
+                </button>
+              ))}
+            </div>
+            {paymentMode === "pre" && (
+              <div style={{ fontSize: 10, color: C.muted, marginTop: 6 }}>
+                ※ 支払い済み金額は開始後にセッション画面から追加/編集できます
+              </div>
+            )}
+          </div>
+
+          <div>
             <label style={labelStyle}>対応スタッフ</label>
             {staff.length === 0 ? (
               <div className="rounded-lg px-3 py-2.5" style={{ background: C.surfaceAlt, border: `1px dashed ${C.line}`, color: C.muted, fontSize: 11 }}>
@@ -4020,30 +4135,86 @@ function ActiveCustomers({ oripaList, logsById, sessions, customers, staff = [],
         <div className="rounded-xl px-4 py-8 text-center" style={{ background: C.surface, border: `1px dashed ${C.line}`, color: C.muted, fontSize: 13 }}>
           営業中のお客様はいません
         </div>
-      ) : (
-        <div className="flex flex-col gap-3">
-          {activeSessions.map((s) => {
+      ) : (() => {
+        // 同一お客さんの複数セッションをグループ化
+        const groups = {};
+        activeSessions.forEach((s) => {
+          const key = s.customerId || s.customerName;
+          if (!groups[key]) groups[key] = { customerName: s.customerName, customerId: s.customerId, sessions: [] };
+          groups[key].sessions.push(s);
+        });
+        const groupList = Object.values(groups).sort((a, b) => {
+          const aMax = Math.max(...a.sessions.map((s) => s.startTs));
+          const bMax = Math.max(...b.sessions.map((s) => s.startTs));
+          return bMax - aMax;
+        });
+        const computeCustomerTotal = (sessList) => {
+          let total = 0;
+          sessList.forEach((s) => {
             const oripa = oripaList.find((o) => o.id === s.oripaId);
-            if (!oripa) return null;
-            return (
-              <SessionCard
-                key={s.id}
-                session={s}
-                oripa={oripa}
-                fullLog={logsById[oripa.id] || []}
-                staff={staff}
-                onDraw={() => recordSessionDraw(s)}
-                onWin={(t) => recordSessionWin(s, t)}
-                onHazure={(count) => setSessionHazureNotRedeemed(s, count)}
-                onEnd={() => endSession(s.id)}
-                onUndo={() => undoLastSessionEntry(s)}
-                onDeleteEntry={(entryId) => deleteSessionLogEntry && deleteSessionLogEntry(s.oripaId, entryId)}
-                onAssignStaff={(sid) => assignSessionStaff && assignSessionStaff(s.id, sid)}
-              />
-            );
-          })}
-        </div>
-      )}
+            if (!oripa) return;
+            const log = (logsById[oripa.id] || []).filter((e) => e.sessionId === s.id);
+            const g = oripa.minGuarantee.enabled ? Number(oripa.minGuarantee.amount) || 0 : 0;
+            const t = computeTotals(log, g);
+            if (s.paymentMode === "pre") {
+              total += (t.totalPayout - (Number(s.prepaidAmount) || 0));
+            } else {
+              total += t.diff;
+            }
+          });
+          return total;
+        };
+        return (
+          <div className="flex flex-col gap-3">
+            {groupList.map((grp) => {
+              const multi = grp.sessions.length > 1;
+              const custTotal = multi ? computeCustomerTotal(grp.sessions) : null;
+              const custColor = custTotal == null ? C.paper : custTotal > 0 ? C.mint : custTotal < 0 ? C.coral : C.paper;
+              return (
+                <div key={grp.customerId || grp.customerName} className={multi ? "flex flex-col gap-2 rounded-xl p-2" : ""} style={multi ? { background: "rgba(232,185,75,0.06)", border: `1px solid ${C.gold}` } : null}>
+                  {multi && (
+                    <div className="flex items-center justify-between px-2 py-1">
+                      <div>
+                        <div style={{ fontSize: 13, fontWeight: 700 }}>{grp.customerName}</div>
+                        <div style={{ fontSize: 10, color: C.muted }}>{grp.sessions.length}種類のオリパ進行中</div>
+                      </div>
+                      <div style={{ textAlign: "right" }}>
+                        <div style={{ fontSize: 10, color: C.muted }}>本日合計収支</div>
+                        <div style={{ fontFamily: FONT_MONO, fontSize: 18, fontWeight: 800, color: custColor }}>
+                          {custTotal >= 0 ? "+" : ""}{yen(custTotal)}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                  {grp.sessions.map((s) => {
+                    const oripa = oripaList.find((o) => o.id === s.oripaId);
+                    if (!oripa) return null;
+                    return (
+                      <SessionCard
+                        key={s.id}
+                        session={s}
+                        oripa={oripa}
+                        fullLog={logsById[oripa.id] || []}
+                        staff={staff}
+                        onDraw={() => recordSessionDraw(s)}
+                        onWin={(t) => recordSessionWin(s, t)}
+                        onHazure={(count) => setSessionHazureNotRedeemed(s, count)}
+                        onEnd={() => endSession(s.id)}
+                        onUndo={() => undoLastSessionEntry(s)}
+                        onDeleteEntry={(entryId) => deleteSessionLogEntry && deleteSessionLogEntry(s.oripaId, entryId)}
+                        onAssignStaff={(sid) => assignSessionStaff && assignSessionStaff(s.id, sid)}
+                        onAddPrepaid={(amount) => addPrepaidAmount && addPrepaidAmount(s.id, amount)}
+                        onSetPrepaid={(amount) => setPrepaidAmount && setPrepaidAmount(s.id, amount)}
+                        onSetEntryTakeHome={(entryId, takeHome) => setEntryTakeHome && setEntryTakeHome(s.oripaId, entryId, takeHome)}
+                      />
+                    );
+                  })}
+                </div>
+              );
+            })}
+          </div>
+        );
+      })()}
 
       {endedToday.length > 0 && (
         <div className="flex flex-col gap-2">
@@ -4213,7 +4384,117 @@ function RankGroupedPicker({ tiers, onPick, isForeign = false, consumedIds = nul
   );
 }
 
-function SessionCard({ session, oripa, fullLog, staff = [], onDraw, onWin, onHazure, onEnd, onUndo, onAssignStaff, onDeleteEntry }) {
+// 先払い専用: 支払い済み金額を追加入力するパネル
+function PrepaidCalcPanel({ oripa, currentPrepaid, onAdd, onSet }) {
+  const [input, setInput] = useState("");
+  const [editMode, setEditMode] = useState(false);
+  const [editValue, setEditValue] = useState("");
+
+  const handleAdd = () => {
+    const n = Number(String(input).replace(/[^\d.-]/g, ""));
+    if (!n || isNaN(n)) return;
+    onAdd(n);
+    setInput("");
+  };
+  const handleSubtract = () => {
+    const n = Number(String(input).replace(/[^\d.-]/g, ""));
+    if (!n || isNaN(n)) return;
+    onAdd(-Math.abs(n));
+    setInput("");
+  };
+  const beginEdit = () => {
+    setEditValue(String(currentPrepaid));
+    setEditMode(true);
+  };
+  const saveEdit = () => {
+    const n = Number(String(editValue).replace(/[^\d.-]/g, ""));
+    if (isNaN(n) || n < 0) { alert("0以上の数字を入れてください"); return; }
+    onSet(n);
+    setEditMode(false);
+    setEditValue("");
+  };
+  const handleReset = () => {
+    if (!confirm("支払い済み金額をリセット(0に)しますか?")) return;
+    onSet(0);
+  };
+
+  return (
+    <div className="rounded-xl p-3 flex flex-col gap-2" style={{ background: C.surface, border: `1px solid ${C.gold}` }}>
+      <div className="flex items-center justify-between">
+        <span style={{ fontSize: 12, fontWeight: 700, color: C.gold }}>💰 支払い金額(先払い)</span>
+        {!editMode && (
+          <button onClick={beginEdit} className="press rounded-md px-2 py-0.5" style={{ border: `1px solid ${C.gold}`, color: C.gold, fontSize: 10, fontWeight: 700 }}>
+            訂正(直接編集)
+          </button>
+        )}
+      </div>
+
+      {/* 現在の金額 または 直接編集 */}
+      {editMode ? (
+        <div className="flex gap-2 items-center rounded-lg p-2" style={{ background: C.surfaceAlt, border: `1px solid ${C.gold}` }}>
+          <span style={{ fontSize: 11, color: C.muted }}>正しい金額に直接書き換え:</span>
+          <input
+            type="number"
+            inputMode="numeric"
+            value={editValue}
+            onChange={(e) => setEditValue(e.target.value)}
+            autoFocus
+            style={{ ...inputStyle, fontFamily: FONT_MONO, flex: 1, fontSize: 14 }}
+          />
+          <button onClick={saveEdit} className="press rounded-lg px-3 py-1.5" style={{ background: C.mint, color: C.ink, fontWeight: 700, fontSize: 12 }}>
+            保存
+          </button>
+          <button onClick={() => { setEditMode(false); setEditValue(""); }} className="press rounded-lg px-3 py-1.5" style={{ border: `1px solid ${C.line}`, color: C.muted, fontSize: 12 }}>
+            キャンセル
+          </button>
+        </div>
+      ) : (
+        <div className="flex items-center justify-between rounded-lg px-3 py-2" style={{ background: C.surfaceAlt }}>
+          <span style={{ fontSize: 11, color: C.muted }}>現在の支払い済み金額</span>
+          <span style={{ fontFamily: FONT_MONO, fontSize: 18, fontWeight: 700, color: C.coral }}>{yen(currentPrepaid)}</span>
+        </div>
+      )}
+
+      {/* 金額を入力して +/- */}
+      <div className="flex gap-1.5">
+        <input
+          type="number"
+          inputMode="numeric"
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          placeholder="金額(円)"
+          style={{ ...inputStyle, fontFamily: FONT_MONO, flex: 1, fontSize: 14 }}
+        />
+        <button
+          onClick={handleAdd}
+          disabled={!input}
+          className="press rounded-lg px-3"
+          style={{ background: input ? C.gold : C.surfaceAlt, color: input ? C.ink : C.muted, fontWeight: 700, fontSize: 13 }}
+        >
+          +追加
+        </button>
+        <button
+          onClick={handleSubtract}
+          disabled={!input}
+          className="press rounded-lg px-3"
+          style={{ background: input ? C.coral : C.surfaceAlt, color: input ? "#fff" : C.muted, fontWeight: 700, fontSize: 13 }}
+        >
+          −訂正
+        </button>
+      </div>
+
+      <button
+        onClick={handleReset}
+        className="press rounded-lg py-1.5"
+        style={{ background: "transparent", border: `1px solid ${C.line}`, color: C.muted, fontSize: 10 }}
+      >
+        支払い済み金額をリセット(0に)
+      </button>
+    </div>
+  );
+}
+
+function SessionCard({ session, oripa, fullLog, staff = [], onDraw, onWin, onHazure, onEnd, onUndo, onAssignStaff, onDeleteEntry, onAddPrepaid, onSetPrepaid, onSetEntryTakeHome }) {
   const [notRedeemedInput, setNotRedeemedInput] = useState(null);
   const [showWinPicker, setShowWinPicker] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
@@ -4385,45 +4666,122 @@ function SessionCard({ session, oripa, fullLog, staff = [], onDraw, onWin, onHaz
         </div>
       )}
 
-      <div className="grid grid-cols-2 gap-3">
-        <StatBlock label="購入口数" value={`${totals.drawCount}口`} />
-        <StatBlock label="あたり回数" value={`${totals.winCount}回`} color={C.gold} />
-        <StatBlock label="支払金額" value={yen(totals.totalSpent)} color={C.coral} />
-        <StatBlock label="獲得景品総額" value={yen(totals.totalPayout)} color={C.mint} />
-      </div>
+      {(() => {
+        const remainingSlots = Math.max(0, (Number(oripa.totalSlots) || 0) - totals.drawCount);
+        const perUnitPrice = Number(oripa.price) || 0;
+        const zennoAmount = remainingSlots * perUnitPrice;
+        // 共通: 本日の収支は totalPayout - spent(全体)、現金のみは cashPayout - spent
+        const spent = session.paymentMode === "pre" ? (Number(session.prepaidAmount) || 0) : totals.totalSpent;
+        const cashNet = totals.cashPayout - spent;
+        const totalNet = totals.totalPayout - spent;
+        const totalColor = totalNet > 0 ? C.mint : totalNet < 0 ? C.coral : C.paper;
+        const totalBg = totalNet > 0 ? "rgba(111,207,143,0.10)" : totalNet < 0 ? "rgba(226,105,79,0.10)" : C.surfaceAlt;
+        const cashColor = cashNet > 0 ? C.mint : cashNet < 0 ? C.coral : C.paper;
+        const isPre = session.paymentMode === "pre";
+        return (
+          <>
+            <div className="grid grid-cols-2 gap-3">
+              <StatBlock label="購入口数" value={`${totals.drawCount}口`} />
+              <StatBlock label="あたり回数" value={`${totals.winCount}回`} color={C.gold} />
+              <StatBlock label="支払い合計" value={yen(spent)} color={C.coral} />
+              <StatBlock label={isPre ? "獲得金額" : "獲得景品総額"} value={yen(totals.totalPayout)} color={C.mint} />
+            </div>
+            {/* 本日の収支(現金のみ):持ち帰りは含めない */}
+            <div className="rounded-xl px-4 py-2 flex items-center justify-between" style={{ background: C.surfaceAlt, border: `1px dashed ${C.line}` }}>
+              <div style={{ display: "flex", flexDirection: "column" }}>
+                <span style={{ fontSize: 12, color: C.muted, fontWeight: 700 }}>本日の収支(現金のみ)</span>
+                <span style={{ fontSize: 9, color: C.muted }}>投げの分だけカウント</span>
+              </div>
+              <span style={{ fontFamily: FONT_MONO, fontSize: 18, fontWeight: 700, color: cashColor }}>
+                {cashNet >= 0 ? "+" : ""}{yen(cashNet)}
+              </span>
+            </div>
+            {totals.cardPayout > 0 && (
+              <div className="rounded-xl px-4 py-2 flex items-center justify-between" style={{ background: C.surfaceAlt, border: `1px dashed ${C.line}` }}>
+                <span style={{ fontSize: 12, color: C.muted, fontWeight: 700 }}>🏠 持ち帰り景品総額</span>
+                <span style={{ fontFamily: FONT_MONO, fontSize: 18, fontWeight: 700, color: C.gold }}>+{yen(totals.cardPayout)}</span>
+              </div>
+            )}
+            {/* 本日の収支+持ち帰り(トータル) */}
+            <div className="rounded-xl px-4 py-3 flex items-center justify-between" style={{ background: totalBg, border: `1px solid ${totalColor === C.paper ? C.line : totalColor}` }}>
+              <div className="flex items-center gap-2">
+                {totalNet > 0 && <TrendingUp size={18} color={totalColor} />}
+                {totalNet < 0 && <TrendingDown size={18} color={totalColor} />}
+                <span style={{ fontSize: 13, color: C.muted, fontWeight: 700 }}>本日の収支+持ち帰り</span>
+              </div>
+              <span style={{ fontFamily: FONT_MONO, fontSize: 24, fontWeight: 800, color: totalColor, letterSpacing: -0.5 }}>
+                {totalNet >= 0 ? "+" : ""}{yen(totalNet)}
+              </span>
+            </div>
+            {!isPre && (
+              <div className="flex justify-between items-center">
+                <span style={{ fontSize: 12, color: C.muted }}>回収率</span>
+                <span style={{ fontFamily: FONT_MONO, fontSize: 13, fontWeight: 700 }}>{totals.recoveryRate != null ? `${totals.recoveryRate.toFixed(1)}%` : "—"}</span>
+              </div>
+            )}
+            {remainingSlots > 0 && (
+              <div className="flex justify-between items-center rounded-lg px-3 py-2" style={{ background: C.surfaceAlt, border: `1px dashed ${C.line}` }}>
+                <span style={{ fontSize: 11, color: C.muted }}>全納金額(残り{remainingSlots}口)</span>
+                <span style={{ fontFamily: FONT_MONO, fontSize: 14, fontWeight: 700, color: C.gold }}>{yen(zennoAmount)}</span>
+              </div>
+            )}
+            {isPre && (
+              <PrepaidCalcPanel
+                oripa={oripa}
+                currentPrepaid={spent}
+                onAdd={(amt) => onAddPrepaid && onAddPrepaid(amt)}
+                onSet={(amt) => onSetPrepaid && onSetPrepaid(amt)}
+              />
+            )}
+          </>
+        );
+      })()}
 
-      {/* big diff panel */}
-      <div
-        className="rounded-xl px-4 py-3 flex items-center justify-between"
-        style={{ background: diffBg, border: `1px solid ${diffColor === C.paper ? C.line : diffColor}` }}
-      >
-        <div className="flex items-center gap-2">
-          {totals.diff > 0 && <TrendingUp size={18} color={diffColor} />}
-          {totals.diff < 0 && <TrendingDown size={18} color={diffColor} />}
-          <span style={{ fontSize: 13, color: C.muted, fontWeight: 700 }}>現在損益</span>
-        </div>
-        <span style={{ fontFamily: FONT_MONO, fontSize: 28, fontWeight: 800, color: diffColor, letterSpacing: -0.5 }}>
-          {totals.diff >= 0 ? "+" : ""}
-          {yen(totals.diff)}
-        </span>
-      </div>
-      <div className="flex justify-between items-center">
-        <span style={{ fontSize: 12, color: C.muted }}>回収率</span>
-        <span style={{ fontFamily: FONT_MONO, fontSize: 13, fontWeight: 700 }}>{totals.recoveryRate != null ? `${totals.recoveryRate.toFixed(1)}%` : "—"}</span>
-      </div>
-
-      <div className="grid grid-cols-2 gap-2">
-        <button onClick={onDraw} className="press rounded-lg py-2.5" style={{ background: C.gold, color: C.ink, fontWeight: 700, fontSize: 13 }}>
-          ＋1口購入({yen(oripa.price)})
-        </button>
-        <button
-          onClick={() => setShowWinPicker((v) => !v)}
-          className="press rounded-lg py-2.5"
-          style={{ border: `1px solid ${C.line}`, color: C.gold, fontWeight: 700, fontSize: 13 }}
-        >
-          景品を記録
-        </button>
-      </div>
+      {(() => {
+        // 先払いの場合は、支払い済み金額を超えて口を引けないようにする
+        const perUnitPrice = Number(oripa.price) || 0;
+        const isPre = session.paymentMode === "pre";
+        const prepaid = Number(session.prepaidAmount) || 0;
+        const maxDrawsPrepaid = (isPre && perUnitPrice > 0) ? Math.floor(prepaid / perUnitPrice) : Infinity;
+        const prepaidLimitReached = isPre && totals.drawCount >= maxDrawsPrepaid;
+        return (
+          <div className="flex flex-col gap-2">
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                onClick={prepaidLimitReached ? undefined : onDraw}
+                disabled={prepaidLimitReached}
+                className="press rounded-lg py-2.5"
+                style={{
+                  background: prepaidLimitReached ? C.surfaceAlt : C.gold,
+                  color: prepaidLimitReached ? C.muted : C.ink,
+                  fontWeight: 700,
+                  fontSize: 13,
+                  cursor: prepaidLimitReached ? "not-allowed" : "pointer",
+                  opacity: prepaidLimitReached ? 0.6 : 1,
+                }}
+              >
+                ＋1口購入({yen(oripa.price)})
+              </button>
+              <button
+                onClick={() => setShowWinPicker((v) => !v)}
+                className="press rounded-lg py-2.5"
+                style={{ border: `1px solid ${C.line}`, color: C.gold, fontWeight: 700, fontSize: 13 }}
+              >
+                景品を記録
+              </button>
+            </div>
+            {prepaidLimitReached && (
+              <div
+                className="rounded-lg px-3 py-2"
+                style={{ background: "rgba(226,105,79,0.10)", border: `1px dashed ${C.coral}`, color: C.coral, fontSize: 11, textAlign: "center", fontWeight: 700 }}
+              >
+                支払い済み金額の上限に達しました({maxDrawsPrepaid}口 / {yen(prepaid)})<br />
+                追加するには先に「支払い追加」で金額を増やしてください
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {showWinPicker && (() => {
         // 全員にあたり情報を見せる: 当たったあたりは消えずにグレーアウトで残す
@@ -4441,7 +4799,9 @@ function SessionCard({ session, oripa, fullLog, staff = [], onDraw, onWin, onHaz
             oripa={oripa}
             onPick={(t) => {
               if (oripaWonTierIds.has(t.id)) return; // 既に出た当たりは選べない
-              onWin(t);
+              // 既定は「投げ(現金払い出し)」として即記録。後から「あたり履歴」で 🏠/💴 を切替可能。
+              onWin({ ...t, __takeHome: false });
+              setShowWinPicker(false);
             }}
           />
         );
@@ -4484,12 +4844,12 @@ function SessionCard({ session, oripa, fullLog, staff = [], onDraw, onWin, onHaz
         </button>
       </div>
 
-      {showHistory && <PersonalHistory sessionLog={sessionLog} onDeleteEntry={onDeleteEntry} />}
+      {showHistory && <PersonalHistory sessionLog={sessionLog} onDeleteEntry={onDeleteEntry} onSetEntryTakeHome={onSetEntryTakeHome} />}
     </div>
   );
 }
 
-function PersonalHistory({ sessionLog, onDeleteEntry }) {
+function PersonalHistory({ sessionLog, onDeleteEntry, onSetEntryTakeHome }) {
   const sorted = sessionLog.filter((e) => e.type === "win").sort((a, b) => b.ts - a.ts);
   const fmtTime = (ts) => {
     const d = new Date(ts);
@@ -4505,10 +4865,12 @@ function PersonalHistory({ sessionLog, onDeleteEntry }) {
     <div className="flex flex-col gap-1.5 rounded-lg p-2" style={{ background: C.surfaceAlt2 }}>
       {onDeleteEntry && (
         <div style={{ fontSize: 10, color: C.muted, textAlign: "center", padding: "2px 0 4px" }}>
-          間違えたあたりは右の 🗑 ボタンで削除できます
+          🏠持ち帰り / 💴投げ をタップで切り替え・右の 🗑 で削除
         </div>
       )}
-      {sorted.map((e) => (
+      {sorted.map((e) => {
+        const isTakeHome = e.takeHome === true; // 既定(未設定)は投げ扱い(旧データ互換)
+        return (
         <div key={e.id} className="flex items-center justify-between rounded-lg px-2.5 py-2" style={{ background: C.surface, border: `1px solid ${C.line}` }}>
           <div className="flex items-center gap-2" style={{ minWidth: 0, flex: 1 }}>
             {rowIcon(e)}
@@ -4517,8 +4879,26 @@ function PersonalHistory({ sessionLog, onDeleteEntry }) {
               <div style={{ fontSize: 9, color: C.muted, fontFamily: FONT_MONO }}>{fmtTime(e.ts)}</div>
             </div>
           </div>
-          <div className="flex items-center gap-2">
-            <span style={{ fontFamily: FONT_MONO, fontWeight: 700, fontSize: 13, color: C.mint }}>+{yen(e.amount)}</span>
+          <div className="flex items-center gap-1.5">
+            {onSetEntryTakeHome && (
+              <button
+                onClick={() => onSetEntryTakeHome(e.id, !isTakeHome)}
+                className="press rounded-md"
+                style={{
+                  background: isTakeHome ? C.gold : "transparent",
+                  color: isTakeHome ? C.ink : C.coral,
+                  border: isTakeHome ? "none" : `1px solid ${C.coral}`,
+                  fontSize: 10,
+                  fontWeight: 700,
+                  padding: "4px 8px",
+                  lineHeight: 1,
+                }}
+                title={isTakeHome ? "持ち帰り → タップで投げに切替" : "投げ → タップで持ち帰りに切替"}
+              >
+                {isTakeHome ? "🏠持ち帰り" : "💴投げ"}
+              </button>
+            )}
+            <span style={{ fontFamily: FONT_MONO, fontWeight: 700, fontSize: 13, color: isTakeHome ? C.gold : C.mint }}>+{yen(e.amount)}</span>
             {onDeleteEntry && (
               <button
                 onClick={() => {
@@ -4543,7 +4923,8 @@ function PersonalHistory({ sessionLog, onDeleteEntry }) {
             )}
           </div>
         </div>
-      ))}
+        );
+      })}
     </div>
   );
 }
@@ -6360,6 +6741,14 @@ function OripaEditCard({ oripa, fullLog, expanded, onToggle, updateOripa, delete
           <div>
             <label style={labelStyle}>オリパ名</label>
             <input value={oripa.name} onChange={(e) => set((o) => ({ ...o, name: e.target.value }))} style={{ ...inputStyle, fontFamily: FONT_BODY }} />
+            {oripa.createdAt && (
+              <div style={{ fontSize: 10, color: C.muted, marginTop: 4, fontFamily: FONT_MONO }}>
+                作成日: {(() => {
+                  const d = new Date(oripa.createdAt);
+                  return `${d.getFullYear()}/${String(d.getMonth()+1).padStart(2,"0")}/${String(d.getDate()).padStart(2,"0")} ${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")}`;
+                })()}
+              </div>
+            )}
           </div>
           <div>
             <label style={labelStyle}>単価(1回あたり・円)</label>
@@ -6668,6 +7057,11 @@ function OripaEditCard({ oripa, fullLog, expanded, onToggle, updateOripa, delete
                                 {isConsumed && (
                                   <span style={{ fontSize: 9, color: C.coral, fontFamily: FONT_MONO }}>
                                     当選済 {fmtTime(win.ts)}
+                                    {win.takeHome === true ? (
+                                      <span style={{ marginLeft: 6, color: C.gold, fontWeight: 700 }}>🏠持ち帰り</span>
+                                    ) : (
+                                      <span style={{ marginLeft: 6, color: C.mint, fontWeight: 700 }}>💴投げ</span>
+                                    )}
                                   </span>
                                 )}
                               </div>
@@ -7465,10 +7859,10 @@ function BuybackPublic({ items }) {
 // ============================================================
 // STORE: SHIFT & TIMECLOCK MANAGE
 // ============================================================
-function ShiftManage({ staff, addStaff, updateStaff, deleteStaff, shiftRequests, deleteShiftRequest, confirmedShifts, publishConfirmedShift, timePunches, managerPunch, deletePunch, storeGeo, saveStoreGeo, hideStaffCrud }) {
+function ShiftManage({ staff, addStaff, updateStaff, deleteStaff, shiftRequests, deleteShiftRequest, confirmedShifts, publishConfirmedShift, updateConfirmedShift, timePunches, managerPunch, deletePunch, storeGeo, saveStoreGeo, hideStaffCrud }) {
   const [tab, setTab] = useState("requests");
   const tabs = [
-    ["requests", "希望"],
+    ["requests", "希望/調整"],
     ["confirmed", "確定"],
     ["punches", "打刻"],
     ...(hideStaffCrud ? [] : [["staff", "スタッフ"]]),
@@ -7488,7 +7882,7 @@ function ShiftManage({ staff, addStaff, updateStaff, deleteStaff, shiftRequests,
           </button>
         ))}
       </div>
-      {tab === "requests" && <ShiftRequestList shiftRequests={shiftRequests} deleteShiftRequest={deleteShiftRequest} publishConfirmedShift={publishConfirmedShift} staff={staff} confirmedShifts={confirmedShifts} />}
+      {tab === "requests" && <ShiftRequestList shiftRequests={shiftRequests} deleteShiftRequest={deleteShiftRequest} publishConfirmedShift={publishConfirmedShift} updateConfirmedShift={updateConfirmedShift} staff={staff} confirmedShifts={confirmedShifts} />}
       {tab === "confirmed" && <ConfirmedShiftList confirmedShifts={confirmedShifts} publishConfirmedShift={publishConfirmedShift} staff={staff} />}
       {tab === "punches" && <PunchLog timePunches={timePunches} staff={staff} managerPunch={managerPunch} deletePunch={deletePunch} />}
       {tab === "staff" && <StaffManage staff={staff} addStaff={addStaff} updateStaff={updateStaff} deleteStaff={deleteStaff} />}
@@ -8871,6 +9265,7 @@ function StoreShiftAll({ staff, addStaff, updateStaff, deleteStaff, shiftRequest
           deleteShiftRequest={deleteShiftRequest}
           confirmedShifts={confirmedShifts}
           publishConfirmedShift={publishConfirmedShift}
+          updateConfirmedShift={updateConfirmedShift}
           timePunches={timePunches}
           managerPunch={managerPunch}
           deletePunch={deletePunch}
@@ -9643,6 +10038,7 @@ function AdminShiftZone({ staff, addStaff, updateStaff, deleteStaff, shiftReques
           shiftRequests={shiftRequests}
           deleteShiftRequest={deleteShiftRequest}
           publishConfirmedShift={publishConfirmedShift}
+          updateConfirmedShift={updateConfirmedShift}
           staff={staff}
           confirmedShifts={confirmedShifts}
         />
