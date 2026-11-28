@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- BUILD: 2026-11-28T17:34:43+09:00 -->
+<!-- BUILD: 2026-11-28T21:00:06+09:00 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>トレぴ店舗管理システム</title>
@@ -45,7 +45,7 @@
   // ============================================================
   // BUILD_TIME — 新しい HTML をビルドするたび書き換わる
   // ============================================================
-  var BUILD_TIME = "2026-11-28T17:34:43+09:00";
+  var BUILD_TIME = "2026-11-28T21:00:06+09:00";
   window.__APP_BUILD_TIME = BUILD_TIME;
 
   // ============================================================
@@ -4783,31 +4783,66 @@ function SessionCard({ session, oripa, fullLog, staff = [], onDraw, onWin, onHaz
         );
       })()}
 
-      {showWinPicker && (() => {
-        // 全員にあたり情報を見せる: 当たったあたりは消えずにグレーアウトで残す
-        const oripaWonTierIds = new Set(fullLog.filter((e) => e.type === "win" && e.tierId).map((e) => e.tierId));
-        const tiersToShow = oripa.tiers;
-        if (tiersToShow.length === 0) {
-          return <div style={{ fontSize: 12, color: C.muted, textAlign: "center" }}>あたりが登録されていません</div>;
-        }
-        return (
-          <RankGroupedPicker
-            tiers={tiersToShow}
-            isForeign={isForeign}
-            consumedIds={oripaWonTierIds}
-            hideWhenTaken={false}
-            oripa={oripa}
-            onPick={(t) => {
-              if (oripaWonTierIds.has(t.id)) return; // 既に出た当たりは選べない
-              // 既定は「投げ(現金払い出し)」として即記録。後から「あたり履歴」で 🏠/💴 を切替可能。
-              onWin({ ...t, __takeHome: false });
-              setShowWinPicker(false);
-            }}
-          />
-        );
-      })()}
+      {showWinPicker && (
+        <div className="flex flex-col gap-2 rounded-xl p-2" style={{ background: C.surface, border: `1px solid ${C.line}` }}>
+          {/* 景品を記録を開いたときに上側に表示: 一つ前を訂正 + 保証に出さなかった枚数 */}
+          <div className="flex items-center justify-between gap-2 px-1">
+            {sessionLog.length > 0 ? (
+              <button onClick={onUndo} className="press flex items-center gap-1.5 rounded-lg px-3 py-1.5" style={{ border: `1px solid ${C.line}`, color: C.muted, fontSize: 12 }}>
+                <Undo2 size={13} />
+                一つ前を訂正
+              </button>
+            ) : (
+              <span />
+            )}
+            {oripa.minGuarantee.enabled && (
+              notRedeemedInput === null ? (
+                <button
+                  onClick={openNotRedeemed}
+                  className="press flex items-center gap-2 rounded-lg px-3 py-1.5"
+                  style={{ border: `1px solid ${C.line}`, fontSize: 11, color: C.muted }}
+                >
+                  <span>保証に出さなかった枚数</span>
+                  <span style={{ fontFamily: FONT_MONO, color: C.paper, fontWeight: 700 }}>{totals.hazureNotRedeemedCount}枚</span>
+                </button>
+              ) : (
+                <div className="flex gap-1.5 items-center">
+                  <input type="number" inputMode="numeric" value={notRedeemedInput} onChange={(e) => setNotRedeemedInput(e.target.value)} style={{ ...inputStyle, padding: "4px 8px", fontSize: 12, width: 80 }} autoFocus />
+                  <button onClick={confirmNotRedeemed} className="press rounded-lg px-3 py-1.5" style={{ background: C.gold, color: C.ink, fontWeight: 700, fontSize: 12 }}>更新</button>
+                  <button onClick={() => setNotRedeemedInput(null)} className="press rounded-lg px-2 py-1.5" style={{ border: `1px solid ${C.line}`, color: C.muted }}>
+                    <X size={14} />
+                  </button>
+                </div>
+              )
+            )}
+          </div>
+          {/* あたり一覧ピッカー */}
+          {(() => {
+            const oripaWonTierIds = new Set(fullLog.filter((e) => e.type === "win" && e.tierId).map((e) => e.tierId));
+            const tiersToShow = oripa.tiers;
+            if (tiersToShow.length === 0) {
+              return <div style={{ fontSize: 12, color: C.muted, textAlign: "center", padding: "12px 0" }}>あたりが登録されていません</div>;
+            }
+            return (
+              <RankGroupedPicker
+                tiers={tiersToShow}
+                isForeign={isForeign}
+                consumedIds={oripaWonTierIds}
+                hideWhenTaken={false}
+                oripa={oripa}
+                onPick={(t) => {
+                  if (oripaWonTierIds.has(t.id)) return;
+                  onWin({ ...t, __takeHome: false });
+                  setShowWinPicker(false);
+                }}
+              />
+            );
+          })()}
+        </div>
+      )}
 
-      {oripa.minGuarantee.enabled &&
+      {/* 景品ピッカーを開いている時は上に移動済みなので下側は隠す */}
+      {!showWinPicker && oripa.minGuarantee.enabled &&
         (notRedeemedInput === null ? (
           <button
             onClick={openNotRedeemed}
@@ -4830,7 +4865,7 @@ function SessionCard({ session, oripa, fullLog, staff = [], onDraw, onWin, onHaz
         ))}
 
       <div className="flex items-center justify-between pt-1" style={{ borderTop: `1px dashed ${C.line}` }}>
-        {sessionLog.length > 0 ? (
+        {!showWinPicker && sessionLog.length > 0 ? (
           <button onClick={onUndo} className="press flex items-center gap-1.5" style={{ color: C.muted, fontSize: 12 }}>
             <Undo2 size={13} />
             一つ前を訂正
