@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- BUILD: 2026-11-30T16:25:50+09:00 -->
+<!-- BUILD: 2026-11-30T16:30:27+09:00 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>トレぴ店舗管理システム</title>
@@ -45,7 +45,7 @@
   // ============================================================
   // BUILD_TIME — 新しい HTML をビルドするたび書き換わる
   // ============================================================
-  var BUILD_TIME = "2026-11-30T16:25:50+09:00";
+  var BUILD_TIME = "2026-11-30T16:30:27+09:00";
   window.__APP_BUILD_TIME = BUILD_TIME;
 
   // ============================================================
@@ -5347,7 +5347,7 @@ function DailyDashboard({ oripaList, logsById, sessions, settlements, settleToda
           className="press flex-1 rounded-lg py-2"
           style={{ background: view === "biz" ? C.gold : C.surfaceAlt, color: view === "biz" ? C.ink : C.muted, fontSize: 12, fontWeight: 700 }}
         >
-          9-9清算
+          収支
         </button>
       </div>
 
@@ -5745,7 +5745,7 @@ function BusinessDayView({ oripaList, logsById, sessions }) {
 
       {/* 店全体の収支 */}
       <div className="rounded-xl p-4 flex flex-col gap-3" style={{ background: stats.grossProfit >= 0 ? "rgba(111,207,143,0.10)" : "rgba(226,105,79,0.10)", border: `1px solid ${stats.grossProfit >= 0 ? C.mint : C.coral}` }}>
-        <div style={{ fontSize: 11, color: C.muted, fontWeight: 700 }}>💰 店全体の収支(9時-9時)</div>
+        <div style={{ fontSize: 11, color: C.muted, fontWeight: 700 }}>💰 収支</div>
         <div style={{ textAlign: "center" }}>
           <div style={{ fontFamily: FONT_MONO, fontWeight: 900, fontSize: 32, color: stats.grossProfit >= 0 ? C.mint : C.coral }}>
             {stats.grossProfit >= 0 ? "+" : "−"}{yen(Math.abs(stats.grossProfit))}
