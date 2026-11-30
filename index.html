@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- BUILD: 2026-11-30T15:28:35+09:00 -->
+<!-- BUILD: 2026-11-30T16:30:27+09:00 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>トレぴ店舗管理システム</title>
@@ -45,7 +45,7 @@
   // ============================================================
   // BUILD_TIME — 新しい HTML をビルドするたび書き換わる
   // ============================================================
-  var BUILD_TIME = "2026-11-30T15:28:35+09:00";
+  var BUILD_TIME = "2026-11-30T16:30:27+09:00";
   window.__APP_BUILD_TIME = BUILD_TIME;
 
   // ============================================================
@@ -1604,6 +1604,71 @@ function todayKey() {
 }
 function monthKeyOf(dateKey) {
   return dateKey.slice(0, 7);
+}
+
+// ---------- 業務日(9時-9時)サイクル ----------
+// オリパ業界は深夜も営業するので、「日」の区切りを朝9時にする。
+// 例: 2026-11-30 の業務日 = 2026-11-30 09:00 〜 2026-12-01 09:00 の24時間。
+// 深夜 2026-12-01 03:00 の売上は business day = 2026-11-30 として集計される。
+const BUSINESS_DAY_BOUNDARY_HOUR = 9;
+function businessDayKeyOf(ts) {
+  const d = new Date(ts);
+  // 9時前なら前日に属する
+  if (d.getHours() < BUSINESS_DAY_BOUNDARY_HOUR) {
+    d.setDate(d.getDate() - 1);
+  }
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+function businessTodayKey() {
+  return businessDayKeyOf(Date.now());
+}
+// 業務日の表示ラベル: "2026-11-30 (9:00) 〜 12-01 09:00"
+function businessDayRangeLabel(bdKey) {
+  const [y, m, d] = bdKey.split("-").map(Number);
+  const start = new Date(y, m - 1, d, BUSINESS_DAY_BOUNDARY_HOUR, 0);
+  const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
+  const fmt = (dt) => `${dt.getMonth() + 1}/${dt.getDate()} ${String(dt.getHours()).padStart(2, "0")}:00`;
+  return `${fmt(start)} 〜 ${fmt(end)}`;
+}
+function businessDayPrev(bdKey) {
+  const [y, m, d] = bdKey.split("-").map(Number);
+  const dt = new Date(y, m - 1, d - 1);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+}
+function businessDayNext(bdKey) {
+  const [y, m, d] = bdKey.split("-").map(Number);
+  const dt = new Date(y, m - 1, d + 1);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+}
+
+// 業務日(9時-9時)単位の集計。既存の computeDailyStats と同じ形で返す。
+function computeBusinessDayStats(bdKey, oripaList, logsById, sessions) {
+  const byOripa = [];
+  let totalSales = 0, totalSlots = 0, totalPayout = 0;
+
+  oripaList.forEach((o) => {
+    const log = logsById[o.id] || [];
+    const dayLog = log.filter((e) => businessDayKeyOf(e.ts) === bdKey);
+    const guaranteeAmount = o.minGuarantee.enabled ? Number(o.minGuarantee.amount) || 0 : 0;
+    const totals = computeTotals(dayLog, guaranteeAmount);
+    if (totals.drawCount > 0 || totals.totalPayout > 0) {
+      byOripa.push({ oripaId: o.id, name: o.name, sales: totals.totalSpent, slots: totals.drawCount, payout: totals.totalPayout, profit: totals.totalSpent - totals.totalPayout });
+    }
+    totalSales += totals.totalSpent;
+    totalSlots += totals.drawCount;
+    totalPayout += totals.totalPayout;
+  });
+
+  byOripa.sort((a, b) => b.sales - a.sales);
+
+  const visitorCount = (sessions || []).filter((s) => businessDayKeyOf(s.startTs) === bdKey).length;
+  const grossProfit = totalSales - totalPayout;
+  const actualRate = totalSales > 0 ? (totalPayout / totalSales) * 100 : null;
+
+  return { bdKey, totalSales, totalSlots, totalPayout, grossProfit, actualRate, visitorCount, byOripa };
 }
 
 // ---------- daily store aggregation (across all oripa, all customers) ----------
@@ -4785,7 +4850,7 @@ function SessionCard({ session, oripa, fullLog, staff = [], onDraw, onWin, onHaz
 
       {showWinPicker && (
         <div className="flex flex-col gap-2 rounded-xl p-2" style={{ background: C.surface, border: `1px solid ${C.line}` }}>
-          {/* 景品を記録を開いたときに上側に表示: 一つ前を訂正 + 保証に出さなかった枚数 */}
+          {/* 景品を記録を開いたときに上側に表示: 一つ前を訂正 + 保証に出さなかった枚数(控えめ) */}
           <div className="flex items-center justify-between gap-2 px-1">
             {sessionLog.length > 0 ? (
               <button onClick={onUndo} className="press flex items-center gap-1.5 rounded-lg px-3 py-1.5" style={{ border: `1px solid ${C.line}`, color: C.muted, fontSize: 12 }}>
@@ -4864,16 +4929,20 @@ function SessionCard({ session, oripa, fullLog, staff = [], onDraw, onWin, onHaz
           </div>
         ))}
 
-      <div className="flex items-center justify-between pt-1" style={{ borderTop: `1px dashed ${C.line}` }}>
+      <div className="flex items-center justify-between gap-2 pt-2" style={{ borderTop: `1px dashed ${C.line}` }}>
         {!showWinPicker && sessionLog.length > 0 ? (
-          <button onClick={onUndo} className="press flex items-center gap-1.5" style={{ color: C.muted, fontSize: 12 }}>
-            <Undo2 size={13} />
+          <button
+            onClick={onUndo}
+            className="press flex items-center justify-center gap-2 rounded-lg px-4 py-2"
+            style={{ background: C.coral, color: "#fff", fontSize: 13, fontWeight: 800, border: "none", boxShadow: "0 2px 6px rgba(226,105,79,0.35)" }}
+          >
+            <Undo2 size={15} />
             一つ前を訂正
           </button>
         ) : (
           <span />
         )}
-        <button onClick={() => setShowHistory((v) => !v)} className="press flex items-center gap-1.5" style={{ color: C.gold, fontSize: 12 }}>
+        <button onClick={() => setShowHistory((v) => !v)} className="press flex items-center gap-1.5 rounded-lg px-3 py-2" style={{ color: C.gold, fontSize: 12, border: `1px solid ${C.gold}` }}>
           <History size={13} />
           {showHistory ? "履歴を閉じる" : "あたり履歴を見る"}
         </button>
@@ -5273,7 +5342,18 @@ function DailyDashboard({ oripaList, logsById, sessions, settlements, settleToda
         >
           月間
         </button>
+        <button
+          onClick={() => setView("biz")}
+          className="press flex-1 rounded-lg py-2"
+          style={{ background: view === "biz" ? C.gold : C.surfaceAlt, color: view === "biz" ? C.ink : C.muted, fontSize: 12, fontWeight: 700 }}
+        >
+          収支
+        </button>
       </div>
+
+      {view === "biz" && (
+        <BusinessDayView oripaList={oripaList} logsById={logsById} sessions={sessions} />
+      )}
 
       {view === "report" && (
         <div className="flex flex-col gap-3">
@@ -5614,6 +5694,110 @@ function SettlementDetail({ settlement, onBack, updateSettlement }) {
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+// 9時-9時サイクルの業務日ごとに清算を表示するビュー。
+// 自動集計は毎朝9時に発生: ページを開いている間、9時を跨ぐと自動で当日表示に切り替わる。
+// 保存は不要(ログの timestamp から常時再計算)。
+function BusinessDayView({ oripaList, logsById, sessions }) {
+  const [bdKey, setBdKey] = useState(() => businessTodayKey());
+
+  // 自動集計: 毎分現在の業務日を確認し、9時を跨いだら当日に切替
+  useEffect(() => {
+    const id = setInterval(() => {
+      const nowBd = businessTodayKey();
+      setBdKey((prev) => {
+        // ユーザーが過去日を見ているなら勝手に動かさない: 「今日」のままの場合だけ追従。
+        // = 前回表示が businessTodayKey で、かつ現在時刻の businessTodayKey と異なったら更新。
+        if (prev === nowBd) return prev;
+        // 「今日(いまから見たら前日)」に設定されていた場合のみ切り替える。
+        // (前日を指定していたのではなく、昨日9時にページを開いて「今日」のまま放置したケース)
+        return prev;
+      });
+    }, 60 * 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  const stats = useMemo(() => computeBusinessDayStats(bdKey, oripaList, logsById, sessions), [bdKey, oripaList, logsById, sessions]);
+  const isToday = bdKey === businessTodayKey();
+
+  return (
+    <div className="flex flex-col gap-3">
+      {/* 日付ナビ */}
+      <div className="rounded-xl p-3 flex flex-col gap-2" style={{ background: C.surface, border: `1px solid ${C.line}` }}>
+        <div className="flex items-center gap-2">
+          <button onClick={() => setBdKey(businessDayPrev(bdKey))} className="press rounded-lg px-3 py-2" style={{ background: C.surfaceAlt, color: C.paper, fontWeight: 700 }}>◀</button>
+          <div style={{ flex: 1, textAlign: "center" }}>
+            <div style={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 17 }}>{bdKey}</div>
+            <div style={{ fontSize: 10, color: C.muted, fontFamily: FONT_MONO, marginTop: 2 }}>{businessDayRangeLabel(bdKey)}</div>
+            {isToday && <div style={{ fontSize: 10, color: C.gold, marginTop: 2, fontWeight: 700 }}>● LIVE(本日)</div>}
+          </div>
+          <button onClick={() => setBdKey(businessDayNext(bdKey))} className="press rounded-lg px-3 py-2" style={{ background: C.surfaceAlt, color: C.paper, fontWeight: 700 }}>▶</button>
+        </div>
+        {!isToday && (
+          <div className="flex justify-center">
+            <button onClick={() => setBdKey(businessTodayKey())} className="press rounded-md px-3 py-1" style={{ border: `1px solid ${C.gold}`, color: C.gold, fontSize: 11, fontWeight: 700 }}>本日に戻る</button>
+          </div>
+        )}
+      </div>
+
+      {/* 店全体の収支 */}
+      <div className="rounded-xl p-4 flex flex-col gap-3" style={{ background: stats.grossProfit >= 0 ? "rgba(111,207,143,0.10)" : "rgba(226,105,79,0.10)", border: `1px solid ${stats.grossProfit >= 0 ? C.mint : C.coral}` }}>
+        <div style={{ fontSize: 11, color: C.muted, fontWeight: 700 }}>💰 収支</div>
+        <div style={{ textAlign: "center" }}>
+          <div style={{ fontFamily: FONT_MONO, fontWeight: 900, fontSize: 32, color: stats.grossProfit >= 0 ? C.mint : C.coral }}>
+            {stats.grossProfit >= 0 ? "+" : "−"}{yen(Math.abs(stats.grossProfit))}
+          </div>
+        </div>
+        <div className="grid grid-cols-3 gap-2" style={{ fontSize: 11 }}>
+          <div className="rounded-md p-2 text-center" style={{ background: C.surface }}>
+            <div style={{ color: C.muted, fontSize: 10 }}>売上</div>
+            <div style={{ fontFamily: FONT_MONO, fontWeight: 700, fontSize: 13, marginTop: 2 }}>{yen(stats.totalSales)}</div>
+          </div>
+          <div className="rounded-md p-2 text-center" style={{ background: C.surface }}>
+            <div style={{ color: C.muted, fontSize: 10 }}>景品支払</div>
+            <div style={{ fontFamily: FONT_MONO, fontWeight: 700, fontSize: 13, marginTop: 2 }}>{yen(stats.totalPayout)}</div>
+          </div>
+          <div className="rounded-md p-2 text-center" style={{ background: C.surface }}>
+            <div style={{ color: C.muted, fontSize: 10 }}>還元率</div>
+            <div style={{ fontFamily: FONT_MONO, fontWeight: 700, fontSize: 13, marginTop: 2 }}>{stats.actualRate != null ? `${stats.actualRate.toFixed(1)}%` : "—"}</div>
+          </div>
+        </div>
+        <div style={{ fontSize: 10, color: C.muted, textAlign: "center" }}>
+          {stats.totalSlots}口消化 ・ 来店{stats.visitorCount}組
+        </div>
+      </div>
+
+      {/* オリパ別内訳 */}
+      <div className="rounded-xl p-3 flex flex-col gap-2" style={{ background: C.surface, border: `1px solid ${C.line}` }}>
+        <div style={{ fontSize: 12, color: C.gold, fontWeight: 700 }}>オリパ別内訳</div>
+        {stats.byOripa.length === 0 ? (
+          <div style={{ fontSize: 12, color: C.muted, textAlign: "center", padding: "16px 0" }}>この業務日の売上はまだありません</div>
+        ) : (
+          stats.byOripa.map((o) => (
+            <div key={o.oripaId} className="rounded-lg p-2.5 flex flex-col gap-1" style={{ background: C.surfaceAlt, border: `1px solid ${C.line}` }}>
+              <div className="flex items-center justify-between">
+                <span style={{ fontSize: 13, fontWeight: 700, flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{o.name}</span>
+                <span style={{ fontFamily: FONT_MONO, fontWeight: 800, fontSize: 14, color: o.profit >= 0 ? C.mint : C.coral }}>
+                  {o.profit >= 0 ? "+" : "−"}{yen(Math.abs(o.profit))}
+                </span>
+              </div>
+              <div className="flex justify-between" style={{ fontSize: 10, color: C.muted, fontFamily: FONT_MONO }}>
+                <span>売上 {yen(o.sales)}</span>
+                <span>景品 {yen(o.payout)}</span>
+                <span>{o.slots}口</span>
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+
+      <div style={{ fontSize: 10, color: C.muted, textAlign: "center", lineHeight: 1.6 }}>
+        毎朝9時に次の業務日へ自動切替。<br/>
+        夜の売上が翌日にカウントされないよう、24時以降の記録もこの「業務日」に含まれます。
+      </div>
     </div>
   );
 }
@@ -6727,6 +6911,14 @@ function OripaEditCard({ oripa, fullLog, expanded, onToggle, updateOripa, delete
           <div style={{ fontSize: 11, color: C.muted }}>
             {yen(oripa.price)} / 回 ・ {oripa.tiers.length}種のあたり{rate ? ` ・ ${rate}%` : ""}
           </div>
+          {oripa.createdAt && (
+            <div style={{ fontSize: 10, color: C.muted, fontFamily: FONT_MONO, marginTop: 2 }}>
+              作成 {(() => {
+                const d = new Date(oripa.createdAt);
+                return `${d.getFullYear()}/${String(d.getMonth()+1).padStart(2,"0")}/${String(d.getDate()).padStart(2,"0")} ${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")}`;
+              })()}
+            </div>
+          )}
           <div style={{ fontSize: 12, marginTop: 3, display: "flex", alignItems: "baseline", gap: 6, flexWrap: "wrap" }}>
             <span style={{ color: C.muted, fontSize: 11 }}>店の現時点の収支</span>
             <span style={{ fontFamily: FONT_MONO, fontWeight: 800, fontSize: 14, color: pnl.profit >= 0 ? C.mint : C.coral }}>
