@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- BUILD: 2026-11-30T14:57:09+09:00 -->
+<!-- BUILD: 2026-11-30T15:01:51+09:00 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>トレぴ店舗管理システム</title>
@@ -45,7 +45,7 @@
   // ============================================================
   // BUILD_TIME — 新しい HTML をビルドするたび書き換わる
   // ============================================================
-  var BUILD_TIME = "2026-11-30T14:57:09+09:00";
+  var BUILD_TIME = "2026-11-30T15:01:51+09:00";
   window.__APP_BUILD_TIME = BUILD_TIME;
 
   // ============================================================
@@ -7389,7 +7389,7 @@ function StaffShift({ staff, addStaff, shiftRequests, submitShiftRequest, confir
       <div className="flex gap-2">
         {[
           ["clock", "打刻"],
-          ["submit", "希望提出"],
+          ["submit", "シフト提出"],
           ["view", "確定シフト"],
         ].map(([k, l]) => (
           <button
@@ -7407,7 +7407,7 @@ function StaffShift({ staff, addStaff, shiftRequests, submitShiftRequest, confir
         <PunchClock staff={staff} addStaff={addStaff} timePunches={timePunches} punch={punch} storeGeo={storeGeo} />
       )}
       {subTab === "submit" && (
-        <ShiftSubmit staff={staff} shiftRequests={shiftRequests} submitShiftRequest={submitShiftRequest} />
+        <ShiftSubmit staff={staff} shiftRequests={shiftRequests} submitShiftRequest={submitShiftRequest} onSubmitted={() => setSubTab("view")} />
       )}
       {subTab === "view" && <ConfirmedShiftView confirmedShifts={confirmedShifts} />}
     </div>
@@ -7604,7 +7604,7 @@ function PunchClock({ staff, addStaff, timePunches, punch, storeGeo }) {
   );
 }
 
-function ShiftSubmit({ staff, shiftRequests, submitShiftRequest }) {
+function ShiftSubmit({ staff, shiftRequests, submitShiftRequest, onSubmitted }) {
   // default available times by day of week
   // weekday (Mon-Fri): 14:00-20:00; weekend (Sat/Sun): 12:00-20:00
   const defaultTimesForDate = (dateKey) => {
@@ -7637,6 +7637,10 @@ function ShiftSubmit({ staff, shiftRequests, submitShiftRequest }) {
     setSubmitted(true);
     // reset all back to 休み
     setEntries(days.map((d) => ({ date: d, start: "", end: "", note: "" })));
+    // 提出後は自動的に確定シフトカレンダーに切り替え、本人がすぐに確認できるようにする
+    if (typeof onSubmitted === "function") {
+      setTimeout(() => onSubmitted(), 400);
+    }
   };
 
   const myPastRequests = shiftRequests
@@ -7753,12 +7757,12 @@ function ShiftSubmit({ staff, shiftRequests, submitShiftRequest }) {
         className="press rounded-xl py-3"
         style={{ background: canSubmit ? C.gold : C.surfaceAlt2, color: canSubmit ? C.ink : C.muted, fontWeight: 700, fontSize: 14 }}
       >
-        希望シフトを提出
+        シフトを提出 → 確定カレンダーへ反映
       </button>
 
       {submitted && (
         <div className="rounded-xl px-3 py-2.5 text-center" style={{ background: "rgba(111,207,143,0.14)", border: `1px solid ${C.mint}`, color: C.mint, fontSize: 13, fontWeight: 700 }}>
-          提出しました。店長側で確認されます。
+          ✓ 提出しました。確定カレンダーに反映しました。
         </div>
       )}
 
@@ -9989,19 +9993,8 @@ function StaffShiftZone({ staff, addStaff, shiftRequests, submitShiftRequest, co
       </div>
 
       {tab === "clock" && <PunchClock staff={staff} addStaff={addStaff} timePunches={timePunches} punch={punch} storeGeo={storeGeo} />}
-      {tab === "submit" && <ShiftSubmit staff={staff} shiftRequests={shiftRequests} submitShiftRequest={submitShiftRequest} />}
-      {tab === "confirmed" && (
-        <ConfirmedShiftCalendar
-          confirmedShifts={confirmedShifts}
-          staff={staff}
-          timePunches={timePunches}
-          attendanceApprovals={{}}
-          approveAttendance={() => {}}
-          unapproveAttendance={() => {}}
-          updateConfirmedShift={() => {}}
-          adminUnlocked={false}
-        />
-      )}
+      {tab === "submit" && <ShiftSubmit staff={staff} shiftRequests={shiftRequests} submitShiftRequest={submitShiftRequest} onSubmitted={() => setTab("confirmed")} />}
+      {tab === "confirmed" && <ConfirmedShiftView confirmedShifts={confirmedShifts} />}
       {tab === "oripa" && <StaffOripaReadOnly oripaList={oripaList} logsById={logsById} />}
     </div>
   );
