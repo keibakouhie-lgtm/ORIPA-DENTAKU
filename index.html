@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- BUILD: 2026-11-28T21:00:06+09:00 -->
+<!-- BUILD: 2026-11-30T14:44:02+09:00 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>トレぴ店舗管理システム</title>
@@ -45,7 +45,7 @@
   // ============================================================
   // BUILD_TIME — 新しい HTML をビルドするたび書き換わる
   // ============================================================
-  var BUILD_TIME = "2026-11-28T21:00:06+09:00";
+  var BUILD_TIME = "2026-11-30T14:44:02+09:00";
   window.__APP_BUILD_TIME = BUILD_TIME;
 
   // ============================================================
@@ -7778,15 +7778,43 @@ function ShiftSubmit({ staff, shiftRequests, submitShiftRequest }) {
 }
 
 function ConfirmedShiftView({ confirmedShifts }) {
-  const sorted = [...confirmedShifts].sort((a, b) => b.publishedAt - a.publishedAt);
+  // 直近の期間を既定で表示できるよう、ソートして最新のものを先頭に出す
+  const sorted = [...confirmedShifts].sort((a, b) => (a.periodStart > b.periodStart ? -1 : 1));
+  // 現在の期間(今日を含む)をデフォルトで選択
+  const todayPeriod = biweeklyPeriodStart(todayKey());
+  const defaultIdx = Math.max(0, sorted.findIndex((c) => c.periodStart === todayPeriod));
+  const [selectedIdx, setSelectedIdx] = useState(defaultIdx >= 0 ? defaultIdx : 0);
+
   if (sorted.length === 0) {
-    return <div className="rounded-xl px-4 py-6 text-center" style={{ background: C.surface, border: `1px dashed ${C.line}`, color: C.muted, fontSize: 13 }}>まだ確定シフトはありません</div>;
+    return (
+      <div className="rounded-xl px-4 py-8 text-center flex flex-col gap-2" style={{ background: C.surface, border: `1px dashed ${C.line}`, color: C.muted, fontSize: 13 }}>
+        <div>まだ確定シフトはありません</div>
+        <div style={{ fontSize: 11 }}>スタッフが「シフト提出」を行うと、ここに自動で表示されます</div>
+      </div>
+    );
   }
+
+  const current = sorted[Math.min(selectedIdx, sorted.length - 1)];
+
   return (
     <div className="flex flex-col gap-3">
-      {sorted.map((cs) => (
-        <ConfirmedShiftCard key={cs.id} confirmed={cs} />
-      ))}
+      {sorted.length > 1 && (
+        <div className="flex gap-1.5 overflow-x-auto pb-1">
+          {sorted.map((cs, i) => {
+            const active = i === Math.min(selectedIdx, sorted.length - 1);
+            const label = periodLabel(cs.periodStart);
+            return (
+              <button
+                key={cs.id || cs.periodStart}
+                onClick={() => setSelectedIdx(i)}
+                className="press rounded-lg px-3 py-1.5"
+                style={{ background: active ? C.gold : C.surfaceAlt, color: active ? C.ink : C.muted, fontSize: 11, fontWeight: 700, flexShrink: 0, whiteSpace: "nowrap" }}
+              >{label}</button>
+            );
+          })}
+        </div>
+      )}
+      <ConfirmedShiftCard confirmed={current} />
     </div>
   );
 }
@@ -7795,26 +7823,107 @@ function ConfirmedShiftCard({ confirmed }) {
   const byDate = {};
   dates.forEach((d) => (byDate[d] = []));
   (confirmed.entries || []).forEach((e) => { if (byDate[e.date]) byDate[e.date].push(e); });
+  const today = todayKey();
+
+  // スタッフ集計: 各スタッフの合計日数と時間
+  const staffStats = {};
+  (confirmed.entries || []).forEach((e) => {
+    if (!e.start && !e.end) return;
+    if (!staffStats[e.staffName]) staffStats[e.staffName] = { days: 0, hours: 0 };
+    staffStats[e.staffName].days += 1;
+    // 時間計算(簡易)
+    if (e.start && e.end) {
+      const [sh, sm] = e.start.split(":").map(Number);
+      const [eh, em] = e.end.split(":").map(Number);
+      const h = (eh + em / 60) - (sh + sm / 60);
+      if (h > 0) staffStats[e.staffName].hours += h;
+    }
+  });
+  const staffList = Object.entries(staffStats);
+
+  // 曜日ラベル
+  const dowLabels = ["日", "月", "火", "水", "木", "金", "土"];
+
+  // 開始曜日の前に空セル
+  const [fy, fm, fd] = dates[0].split("-").map(Number);
+  const firstDow = new Date(fy, fm - 1, fd).getDay();
+
   return (
-    <div className="rounded-xl p-4 flex flex-col gap-2" style={{ background: C.surface, border: `1px solid ${C.line}` }}>
-      <div style={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 15 }}>{fmtDateKey(confirmed.periodStart)} 〜 {fmtDateKey(addDays(confirmed.periodStart, 13))}</div>
-      <div style={{ fontSize: 10, color: C.muted, fontFamily: FONT_MONO }}>発行: {new Date(confirmed.publishedAt).toLocaleString("ja-JP")}</div>
-      <div className="flex flex-col gap-1.5 mt-1">
-        {dates.map((d) => (
-          <div key={d} className="flex justify-between rounded-md px-2 py-1.5" style={{ background: C.surfaceAlt }}>
-            <span style={{ fontSize: 12, color: C.muted, fontFamily: FONT_MONO }}>{fmtDateKey(d)}</span>
-            <span style={{ fontSize: 12 }}>
-              {byDate[d].length === 0
-                ? <span style={{ color: C.muted }}>—</span>
-                : byDate[d].map((e, i) => (
-                    <span key={i} style={{ marginLeft: i > 0 ? 8 : 0 }}>
-                      <b>{e.staffName}</b> {e.start}-{e.end}
-                    </span>
-                  ))}
-            </span>
+    <div className="rounded-xl p-3 flex flex-col gap-3" style={{ background: C.surface, border: `1px solid ${C.line}` }}>
+      {/* ヘッダー */}
+      <div className="flex items-center justify-between">
+        <div>
+          <div style={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 16 }}>{periodLabel(confirmed.periodStart)}</div>
+          <div style={{ fontSize: 11, color: C.muted, fontFamily: FONT_MONO, marginTop: 2 }}>
+            {fmtDateKey(confirmed.periodStart)} 〜 {fmtDateKey(addDays(confirmed.periodStart, 13))}
           </div>
-        ))}
+        </div>
+        <div style={{ fontSize: 10, color: C.muted, textAlign: "right" }}>
+          <div>最終更新</div>
+          <div style={{ fontFamily: FONT_MONO }}>{new Date(confirmed.publishedAt).toLocaleDateString("ja-JP")}</div>
+        </div>
       </div>
+
+      {/* カレンダーグリッド */}
+      <div>
+        <div className="grid grid-cols-7 gap-1" style={{ marginBottom: 4 }}>
+          {dowLabels.map((d, i) => (
+            <div key={d} className="text-center py-1" style={{ color: i === 0 ? C.coral : i === 6 ? "#4A90C2" : C.muted, fontWeight: 700, fontSize: 11 }}>{d}</div>
+          ))}
+        </div>
+        <div className="grid grid-cols-7 gap-1">
+          {Array.from({ length: firstDow }, (_, i) => <div key={`blank-${i}`} />)}
+          {dates.map((dk) => {
+            const [y, m, d] = dk.split("-").map(Number);
+            const dt = new Date(y, m - 1, d);
+            const dow = dt.getDay();
+            const isSat = dow === 6;
+            const isSun = dow === 0;
+            const isToday = dk === today;
+            const rows = byDate[dk];
+            return (
+              <div
+                key={dk}
+                className="rounded-md p-1.5 flex flex-col gap-1"
+                style={{
+                  background: isToday ? "rgba(232,185,75,0.12)" : C.surfaceAlt,
+                  border: isToday ? `2px solid ${C.gold}` : `1px solid ${C.line}`,
+                  minHeight: 110,
+                }}
+              >
+                <div style={{ fontSize: 14, fontWeight: 700, color: isSat ? "#4A90C2" : isSun ? C.coral : C.paper, textAlign: "center" }}>{d}</div>
+                {rows.length === 0 ? (
+                  <div style={{ fontSize: 10, color: C.muted, textAlign: "center", marginTop: 4 }}>休</div>
+                ) : (
+                  rows.map((e, i) => (
+                    <div key={i} style={{ background: C.surface, borderLeft: `3px solid ${C.gold}`, borderRadius: 4, padding: "3px 5px" }}>
+                      <div style={{ fontSize: 11, fontWeight: 700, lineHeight: 1.2, wordBreak: "break-all" }}>{e.staffName}</div>
+                      <div style={{ fontSize: 9, color: C.gold, fontFamily: FONT_MONO, marginTop: 1 }}>{e.start}-{e.end}</div>
+                    </div>
+                  ))
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* スタッフ別集計 */}
+      {staffList.length > 0 && (
+        <div className="rounded-lg p-2 flex flex-col gap-1" style={{ background: C.surfaceAlt, border: `1px solid ${C.line}` }}>
+          <div style={{ fontSize: 11, color: C.muted, marginBottom: 4 }}>スタッフ別・期間合計</div>
+          <div className="grid grid-cols-2 gap-1">
+            {staffList.map(([name, s]) => (
+              <div key={name} className="flex justify-between rounded px-2 py-1" style={{ background: C.surface }}>
+                <span style={{ fontSize: 12, fontWeight: 700 }}>{name}</span>
+                <span style={{ fontSize: 11, color: C.muted, fontFamily: FONT_MONO }}>
+                  {s.days}日 / {s.hours.toFixed(1)}h
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
