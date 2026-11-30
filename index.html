@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- BUILD: 2026-11-30T15:23:59+09:00 -->
+<!-- BUILD: 2026-11-30T15:28:35+09:00 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>トレぴ店舗管理システム</title>
@@ -45,7 +45,7 @@
   // ============================================================
   // BUILD_TIME — 新しい HTML をビルドするたび書き換わる
   // ============================================================
-  var BUILD_TIME = "2026-11-30T15:23:59+09:00";
+  var BUILD_TIME = "2026-11-30T15:28:35+09:00";
   window.__APP_BUILD_TIME = BUILD_TIME;
 
   // ============================================================
@@ -8245,15 +8245,14 @@ function ShiftRequestList({ shiftRequests, deleteShiftRequest, publishConfirmedS
               <div className="flex items-center justify-between">
                 <span style={{ fontSize: 13, fontWeight: 700 }}>{row.staffName}</span>
                 <button
-                  onClick={() => {
-                    if (confirm(`${row.staffName}さんの${expandedDate}(${row.start}-${row.end})を削除しますか?`)) {
-                      removeEntryAt(expandedDate, idx);
-                    }
+                  onClick={(ev) => {
+                    ev.stopPropagation();
+                    removeEntryAt(expandedDate, idx);
                   }}
-                  className="press rounded-full px-2.5 py-1 flex items-center gap-1"
-                  style={{ background: "rgba(226,105,79,0.15)", color: C.coral, fontSize: 11, fontWeight: 700 }}
+                  className="press rounded-full px-3 py-1 flex items-center gap-1"
+                  style={{ background: C.coral, color: "#fff", fontSize: 12, fontWeight: 700, border: "none" }}
                 >
-                  <Trash2 size={12} />
+                  <Trash2 size={13} />
                   削除
                 </button>
               </div>
@@ -8311,13 +8310,8 @@ function ShiftRequestList({ shiftRequests, deleteShiftRequest, publishConfirmedS
 }
 
 function ConfirmedShiftList({ confirmedShifts }) {
-  const sorted = [...confirmedShifts].sort((a, b) => b.publishedAt - a.publishedAt);
-  if (sorted.length === 0) return <div style={{ fontSize: 13, color: C.muted, textAlign: "center", padding: "20px 0" }}>確定シフトはまだ発行されていません</div>;
-  return (
-    <div className="flex flex-col gap-3">
-      {sorted.map((cs) => <ConfirmedShiftCard key={cs.id} confirmed={cs} />)}
-    </div>
-  );
+  // 旧実装は periodStart ごとに期間カードを出していたが、月間カレンダーに統合した。
+  return <ConfirmedShiftView confirmedShifts={confirmedShifts} />;
 }
 
 function PunchLog({ timePunches, staff, managerPunch, deletePunch }) {
@@ -9441,16 +9435,7 @@ function StoreShiftAll({ staff, addStaff, updateStaff, deleteStaff, shiftRequest
       {seg === "clock" && <PunchClock staff={staff} addStaff={addStaff} timePunches={timePunches} punch={punch} storeGeo={storeGeo} />}
       {seg === "submit" && <ShiftSubmit staff={staff} shiftRequests={shiftRequests} submitShiftRequest={submitShiftRequest} />}
       {seg === "confirmed" && (
-        <ConfirmedShiftCalendar
-          confirmedShifts={confirmedShifts}
-          staff={staff}
-          timePunches={timePunches}
-          attendanceApprovals={attendanceApprovals}
-          approveAttendance={approveAttendance}
-          unapproveAttendance={unapproveAttendance}
-          updateConfirmedShift={updateConfirmedShift}
-          adminUnlocked={adminUnlocked}
-        />
+        <ConfirmedShiftView confirmedShifts={confirmedShifts} />
       )}
       {seg === "manage" && (
         <ShiftManage
@@ -10208,16 +10193,7 @@ function AdminShiftZone({ staff, addStaff, updateStaff, deleteStaff, shiftReques
         ))}
       </div>
       {seg === "confirmed" && (
-        <ConfirmedShiftCalendar
-          confirmedShifts={confirmedShifts}
-          staff={staff}
-          timePunches={timePunches}
-          attendanceApprovals={attendanceApprovals}
-          approveAttendance={approveAttendance}
-          unapproveAttendance={unapproveAttendance}
-          updateConfirmedShift={updateConfirmedShift}
-          adminUnlocked={true}
-        />
+        <ConfirmedShiftView confirmedShifts={confirmedShifts} />
       )}
       {seg === "requests" && (
         <ShiftRequestList
