@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- BUILD: 2026-11-30T14:44:02+09:00 -->
+<!-- BUILD: 2026-11-30T14:57:09+09:00 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>トレぴ店舗管理システム</title>
@@ -45,7 +45,7 @@
   // ============================================================
   // BUILD_TIME — 新しい HTML をビルドするたび書き換わる
   // ============================================================
-  var BUILD_TIME = "2026-11-30T14:44:02+09:00";
+  var BUILD_TIME = "2026-11-30T14:57:09+09:00";
   window.__APP_BUILD_TIME = BUILD_TIME;
 
   // ============================================================
@@ -7778,129 +7778,143 @@ function ShiftSubmit({ staff, shiftRequests, submitShiftRequest }) {
 }
 
 function ConfirmedShiftView({ confirmedShifts }) {
-  // 直近の期間を既定で表示できるよう、ソートして最新のものを先頭に出す
-  const sorted = [...confirmedShifts].sort((a, b) => (a.periodStart > b.periodStart ? -1 : 1));
-  // 現在の期間(今日を含む)をデフォルトで選択
-  const todayPeriod = biweeklyPeriodStart(todayKey());
-  const defaultIdx = Math.max(0, sorted.findIndex((c) => c.periodStart === todayPeriod));
-  const [selectedIdx, setSelectedIdx] = useState(defaultIdx >= 0 ? defaultIdx : 0);
-
-  if (sorted.length === 0) {
-    return (
-      <div className="rounded-xl px-4 py-8 text-center flex flex-col gap-2" style={{ background: C.surface, border: `1px dashed ${C.line}`, color: C.muted, fontSize: 13 }}>
-        <div>まだ確定シフトはありません</div>
-        <div style={{ fontSize: 11 }}>スタッフが「シフト提出」を行うと、ここに自動で表示されます</div>
-      </div>
-    );
-  }
-
-  const current = sorted[Math.min(selectedIdx, sorted.length - 1)];
-
-  return (
-    <div className="flex flex-col gap-3">
-      {sorted.length > 1 && (
-        <div className="flex gap-1.5 overflow-x-auto pb-1">
-          {sorted.map((cs, i) => {
-            const active = i === Math.min(selectedIdx, sorted.length - 1);
-            const label = periodLabel(cs.periodStart);
-            return (
-              <button
-                key={cs.id || cs.periodStart}
-                onClick={() => setSelectedIdx(i)}
-                className="press rounded-lg px-3 py-1.5"
-                style={{ background: active ? C.gold : C.surfaceAlt, color: active ? C.ink : C.muted, fontSize: 11, fontWeight: 700, flexShrink: 0, whiteSpace: "nowrap" }}
-              >{label}</button>
-            );
-          })}
-        </div>
-      )}
-      <ConfirmedShiftCard confirmed={current} />
-    </div>
-  );
-}
-function ConfirmedShiftCard({ confirmed }) {
-  const dates = biweeklyDates(confirmed.periodStart);
-  const byDate = {};
-  dates.forEach((d) => (byDate[d] = []));
-  (confirmed.entries || []).forEach((e) => { if (byDate[e.date]) byDate[e.date].push(e); });
+  // 月間カレンダー形式で表示。全確定シフトの entries を1つの日付マップに統合して、月を切り替えて閲覧できる。
   const today = todayKey();
+  const [year, setYear] = useState(() => new Date().getFullYear());
+  const [month, setMonth] = useState(() => new Date().getMonth()); // 0=1月
 
-  // スタッフ集計: 各スタッフの合計日数と時間
-  const staffStats = {};
-  (confirmed.entries || []).forEach((e) => {
-    if (!e.start && !e.end) return;
-    if (!staffStats[e.staffName]) staffStats[e.staffName] = { days: 0, hours: 0 };
-    staffStats[e.staffName].days += 1;
-    // 時間計算(簡易)
-    if (e.start && e.end) {
-      const [sh, sm] = e.start.split(":").map(Number);
-      const [eh, em] = e.end.split(":").map(Number);
-      const h = (eh + em / 60) - (sh + sm / 60);
-      if (h > 0) staffStats[e.staffName].hours += h;
-    }
-  });
-  const staffList = Object.entries(staffStats);
+  // 全エントリを日付でマップ化(複数の periodStart を1つに統合)
+  const byDate = useMemo(() => {
+    const m = {};
+    (confirmedShifts || []).forEach((cs) => {
+      (cs.entries || []).forEach((e) => {
+        if (!e || !e.date) return;
+        if (!(e.start || e.end)) return;
+        if (!m[e.date]) m[e.date] = [];
+        m[e.date].push(e);
+      });
+    });
+    return m;
+  }, [confirmedShifts]);
 
-  // 曜日ラベル
+  const lastUpdated = useMemo(() => {
+    let max = 0;
+    (confirmedShifts || []).forEach((cs) => { if (cs.publishedAt > max) max = cs.publishedAt; });
+    return max;
+  }, [confirmedShifts]);
+
+  // 空の状態
+  const hasAny = Object.keys(byDate).length > 0;
+
+  // 月ナビ
+  const goPrev = () => {
+    let y = year, m = month - 1;
+    if (m < 0) { m = 11; y -= 1; }
+    setYear(y); setMonth(m);
+  };
+  const goNext = () => {
+    let y = year, m = month + 1;
+    if (m > 11) { m = 0; y += 1; }
+    setYear(y); setMonth(m);
+  };
+  const goToday = () => {
+    const d = new Date();
+    setYear(d.getFullYear());
+    setMonth(d.getMonth());
+  };
+
+  // この月の日付
+  const firstOfMonth = new Date(year, month, 1);
+  const firstDow = firstOfMonth.getDay(); // 0=日
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const totalCells = Math.ceil((firstDow + daysInMonth) / 7) * 7;
   const dowLabels = ["日", "月", "火", "水", "木", "金", "土"];
 
-  // 開始曜日の前に空セル
-  const [fy, fm, fd] = dates[0].split("-").map(Number);
-  const firstDow = new Date(fy, fm - 1, fd).getDay();
+  // この月のスタッフ別集計
+  const monthStaffStats = useMemo(() => {
+    const stats = {};
+    for (let d = 1; d <= daysInMonth; d++) {
+      const key = `${year}-${String(month + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+      const rows = byDate[key] || [];
+      rows.forEach((e) => {
+        if (!stats[e.staffName]) stats[e.staffName] = { days: 0, hours: 0 };
+        stats[e.staffName].days += 1;
+        if (e.start && e.end) {
+          const [sh, sm] = e.start.split(":").map(Number);
+          const [eh, em] = e.end.split(":").map(Number);
+          const h = (eh + em / 60) - (sh + sm / 60);
+          if (h > 0) stats[e.staffName].hours += h;
+        }
+      });
+    }
+    return Object.entries(stats);
+  }, [byDate, year, month, daysInMonth]);
 
   return (
     <div className="rounded-xl p-3 flex flex-col gap-3" style={{ background: C.surface, border: `1px solid ${C.line}` }}>
-      {/* ヘッダー */}
-      <div className="flex items-center justify-between">
-        <div>
-          <div style={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 16 }}>{periodLabel(confirmed.periodStart)}</div>
-          <div style={{ fontSize: 11, color: C.muted, fontFamily: FONT_MONO, marginTop: 2 }}>
-            {fmtDateKey(confirmed.periodStart)} 〜 {fmtDateKey(addDays(confirmed.periodStart, 13))}
+      {/* 月ナビ */}
+      <div className="flex items-center gap-2">
+        <button onClick={goPrev} className="press rounded-lg px-3 py-2" style={{ background: C.surfaceAlt, color: C.paper, fontWeight: 700 }}>◀</button>
+        <div style={{ flex: 1, textAlign: "center" }}>
+          <div style={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 18 }}>{year}年 {month + 1}月</div>
+          <div style={{ fontSize: 10, color: C.muted, marginTop: 2 }}>
+            {lastUpdated > 0 ? `最終更新 ${new Date(lastUpdated).toLocaleString("ja-JP")}` : "確定シフト未登録"}
           </div>
         </div>
-        <div style={{ fontSize: 10, color: C.muted, textAlign: "right" }}>
-          <div>最終更新</div>
-          <div style={{ fontFamily: FONT_MONO }}>{new Date(confirmed.publishedAt).toLocaleDateString("ja-JP")}</div>
-        </div>
+        <button onClick={goNext} className="press rounded-lg px-3 py-2" style={{ background: C.surfaceAlt, color: C.paper, fontWeight: 700 }}>▶</button>
       </div>
+      <div className="flex justify-center">
+        <button onClick={goToday} className="press rounded-md px-3 py-1" style={{ border: `1px solid ${C.gold}`, color: C.gold, fontSize: 11, fontWeight: 700 }}>今月に戻る</button>
+      </div>
+
+      {!hasAny && (
+        <div className="rounded-lg px-4 py-4 text-center" style={{ background: C.surfaceAlt, border: `1px dashed ${C.line}`, color: C.muted, fontSize: 12 }}>
+          まだ確定シフトはありません。「シフト提出」すると自動でここに表示されます。
+        </div>
+      )}
 
       {/* カレンダーグリッド */}
       <div>
         <div className="grid grid-cols-7 gap-1" style={{ marginBottom: 4 }}>
           {dowLabels.map((d, i) => (
-            <div key={d} className="text-center py-1" style={{ color: i === 0 ? C.coral : i === 6 ? "#4A90C2" : C.muted, fontWeight: 700, fontSize: 11 }}>{d}</div>
+            <div key={d} className="text-center py-1" style={{ color: i === 0 ? C.coral : i === 6 ? "#4A90C2" : C.muted, fontWeight: 700, fontSize: 12 }}>{d}</div>
           ))}
         </div>
         <div className="grid grid-cols-7 gap-1">
-          {Array.from({ length: firstDow }, (_, i) => <div key={`blank-${i}`} />)}
-          {dates.map((dk) => {
-            const [y, m, d] = dk.split("-").map(Number);
-            const dt = new Date(y, m - 1, d);
-            const dow = dt.getDay();
+          {Array.from({ length: totalCells }, (_, i) => {
+            const dayNum = i - firstDow + 1;
+            if (dayNum < 1 || dayNum > daysInMonth) {
+              return <div key={`blank-${i}`} style={{ minHeight: 100, background: "rgba(255,255,255,0.02)", borderRadius: 6 }} />;
+            }
+            const dateKey = `${year}-${String(month + 1).padStart(2, "0")}-${String(dayNum).padStart(2, "0")}`;
+            const dow = (firstDow + dayNum - 1) % 7;
             const isSat = dow === 6;
             const isSun = dow === 0;
-            const isToday = dk === today;
-            const rows = byDate[dk];
+            const isToday = dateKey === today;
+            const rows = byDate[dateKey] || [];
             return (
               <div
-                key={dk}
+                key={dateKey}
                 className="rounded-md p-1.5 flex flex-col gap-1"
                 style={{
-                  background: isToday ? "rgba(232,185,75,0.12)" : C.surfaceAlt,
+                  background: isToday ? "rgba(232,185,75,0.14)" : C.surfaceAlt,
                   border: isToday ? `2px solid ${C.gold}` : `1px solid ${C.line}`,
-                  minHeight: 110,
+                  minHeight: 100,
                 }}
               >
-                <div style={{ fontSize: 14, fontWeight: 700, color: isSat ? "#4A90C2" : isSun ? C.coral : C.paper, textAlign: "center" }}>{d}</div>
+                <div style={{ fontSize: 14, fontWeight: 700, color: isSat ? "#4A90C2" : isSun ? C.coral : C.paper, textAlign: "center", lineHeight: 1 }}>{dayNum}</div>
                 {rows.length === 0 ? (
-                  <div style={{ fontSize: 10, color: C.muted, textAlign: "center", marginTop: 4 }}>休</div>
+                  <div style={{ fontSize: 10, color: C.muted, textAlign: "center", marginTop: "auto", marginBottom: "auto" }}>—</div>
                 ) : (
-                  rows.map((e, i) => (
-                    <div key={i} style={{ background: C.surface, borderLeft: `3px solid ${C.gold}`, borderRadius: 4, padding: "3px 5px" }}>
-                      <div style={{ fontSize: 11, fontWeight: 700, lineHeight: 1.2, wordBreak: "break-all" }}>{e.staffName}</div>
+                  rows.slice(0, 3).map((e, idx) => (
+                    <div key={idx} style={{ background: C.surface, borderLeft: `3px solid ${C.gold}`, borderRadius: 4, padding: "2px 4px" }}>
+                      <div style={{ fontSize: 10, fontWeight: 700, lineHeight: 1.2, wordBreak: "break-all", overflow: "hidden", textOverflow: "ellipsis" }}>{e.staffName}</div>
                       <div style={{ fontSize: 9, color: C.gold, fontFamily: FONT_MONO, marginTop: 1 }}>{e.start}-{e.end}</div>
                     </div>
                   ))
+                )}
+                {rows.length > 3 && (
+                  <div style={{ fontSize: 9, color: C.gold, textAlign: "center" }}>+{rows.length - 3}</div>
                 )}
               </div>
             );
@@ -7908,12 +7922,12 @@ function ConfirmedShiftCard({ confirmed }) {
         </div>
       </div>
 
-      {/* スタッフ別集計 */}
-      {staffList.length > 0 && (
+      {/* スタッフ別・月合計 */}
+      {monthStaffStats.length > 0 && (
         <div className="rounded-lg p-2 flex flex-col gap-1" style={{ background: C.surfaceAlt, border: `1px solid ${C.line}` }}>
-          <div style={{ fontSize: 11, color: C.muted, marginBottom: 4 }}>スタッフ別・期間合計</div>
+          <div style={{ fontSize: 11, color: C.muted, marginBottom: 4 }}>スタッフ別・{month + 1}月合計</div>
           <div className="grid grid-cols-2 gap-1">
-            {staffList.map(([name, s]) => (
+            {monthStaffStats.map(([name, s]) => (
               <div key={name} className="flex justify-between rounded px-2 py-1" style={{ background: C.surface }}>
                 <span style={{ fontSize: 12, fontWeight: 700 }}>{name}</span>
                 <span style={{ fontSize: 11, color: C.muted, fontFamily: FONT_MONO }}>
