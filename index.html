@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- BUILD: 2026-11-30T15:01:51+09:00 -->
+<!-- BUILD: 2026-11-30T15:23:59+09:00 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>トレぴ店舗管理システム</title>
@@ -45,7 +45,7 @@
   // ============================================================
   // BUILD_TIME — 新しい HTML をビルドするたび書き換わる
   // ============================================================
-  var BUILD_TIME = "2026-11-30T15:01:51+09:00";
+  var BUILD_TIME = "2026-11-30T15:23:59+09:00";
   window.__APP_BUILD_TIME = BUILD_TIME;
 
   // ============================================================
@@ -8053,220 +8053,255 @@ function ShiftManage({ staff, addStaff, updateStaff, deleteStaff, shiftRequests,
   );
 }
 
-function ShiftRequestList({ shiftRequests, deleteShiftRequest, publishConfirmedShift, staff, confirmedShifts }) {
-  const [periodStart, setPeriodStart] = useState(biweeklyPeriodStart(todayKey()));
-  const dates = biweeklyDates(periodStart);
-  const reqsForPeriod = shiftRequests.filter((r) => r.periodStart === periodStart);
-  const existingConfirmed = confirmedShifts.find((c) => c.periodStart === periodStart);
-
-  // Draft: { "<staffName>|<date>": { staffId, staffName, date, start, end, note, decided: bool } }
-  const [draft, setDraft] = useState(() => buildInitialDraft());
+function ShiftRequestList({ shiftRequests, deleteShiftRequest, publishConfirmedShift, updateConfirmedShift, staff, confirmedShifts }) {
+  // 月単位で全確定シフトをまとめて編集する。
+  // 提出されたシフトは submitShiftRequest で自動的に confirmedShifts に反映済みなので、ここでは「希望/決定」の2段階は持たず、確定エントリを直接 訂正/削除/追加 するだけ。
+  const todayStr = todayKey();
+  const [todayY, todayM] = todayStr.split("-").map(Number);
+  const [year, setYear] = useState(todayY);
+  const [month, setMonth] = useState(todayM - 1); // 0=1月
   const [expandedDate, setExpandedDate] = useState(null);
 
-  useEffect(() => setDraft(buildInitialDraft()), [periodStart, shiftRequests.length, existingConfirmed && existingConfirmed.id]);
+  const goPrev = () => { let y = year, m = month - 1; if (m < 0) { m = 11; y -= 1; } setYear(y); setMonth(m); setExpandedDate(null); };
+  const goNext = () => { let y = year, m = month + 1; if (m > 11) { m = 0; y += 1; } setYear(y); setMonth(m); setExpandedDate(null); };
+  const goToday = () => { const d = new Date(); setYear(d.getFullYear()); setMonth(d.getMonth()); setExpandedDate(null); };
 
-  function buildInitialDraft() {
+  const firstDow = new Date(year, month, 1).getDay();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const totalCells = Math.ceil((firstDow + daysInMonth) / 7) * 7;
+
+  // この月に含まれる日付の periodStart を全て抽出 (biweekly / 月前半後半 どちらでも対応)
+  const dateKeyOfDay = (d) => `${year}-${String(month + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+
+  // 全エントリを「日付 → entries」マップにまとめる (periodStart は背後で管理、ユーザーには見せない)
+  const entriesByDate = useMemo(() => {
     const m = {};
-    // Start from all submitted requests as "希望" (undecided)
-    reqsForPeriod.forEach((r) => {
-      r.entries.forEach((e) => {
-        if (!e.start && !e.end) return;
-        const k = r.staffName + "|" + e.date;
-        m[k] = { staffId: r.staffId, staffName: r.staffName, date: e.date, start: e.start, end: e.end, note: e.note, decided: false, requestedStart: e.start, requestedEnd: e.end };
+    (confirmedShifts || []).forEach((cs) => {
+      (cs.entries || []).forEach((e) => {
+        if (!e || !e.date) return;
+        if (!(e.start || e.end)) return;
+        if (!m[e.date]) m[e.date] = [];
+        // periodStart も記録 (更新時に必要)
+        m[e.date].push({ ...e, __periodStart: cs.periodStart });
       });
     });
-    // Merge existing confirmed entries as "決定済み" (mark decided)
-    if (existingConfirmed) {
-      existingConfirmed.entries.forEach((e) => {
-        const k = e.staffName + "|" + e.date;
-        if (m[k]) {
-          m[k] = { ...m[k], start: e.start, end: e.end, note: e.note, decided: true };
-        } else {
-          m[k] = { staffId: e.staffId, staffName: e.staffName, date: e.date, start: e.start, end: e.end, note: e.note, decided: true };
-        }
-      });
-    }
     return m;
-  }
+  }, [confirmedShifts]);
 
-  const shiftPeriod = (offset) => {
-    setPeriodStart(shiftHalfPeriod(periodStart, offset));
+  // 提出履歴(参考表示用)
+  const reqsThisMonth = shiftRequests.filter((r) => {
+    return (r.entries || []).some((e) => {
+      if (!e || !e.date) return false;
+      const [y, m] = e.date.split("-").map(Number);
+      return y === year && m === month + 1;
+    });
+  });
+
+  // 指定日の entries を取得
+  const entriesForDate = (dateKey) => entriesByDate[dateKey] || [];
+
+  // 編集ヘルパー: 対象 entry の periodStart にあるバケットを更新
+  const updateEntryAt = (dateKey, entryIdx, patch) => {
+    const list = entriesForDate(dateKey);
+    const target = list[entryIdx];
+    if (!target) return;
+    const periodStart = target.__periodStart;
+    const bucket = confirmedShifts.find((c) => c.periodStart === periodStart);
+    if (!bucket) return;
+    // bucket.entries 内の該当エントリを特定して更新
+    const newEntries = bucket.entries.map((e) => {
+      if (e.date === target.date && e.staffId === target.staffId && e.start === target.start && e.end === target.end) {
+        return { ...e, ...patch };
+      }
+      return e;
+    });
+    updateConfirmedShift(periodStart, newEntries);
   };
-  const lastDate = dates[dates.length - 1];
 
-  const publish = () => {
-    const entries = Object.values(draft).filter((e) => e.decided && (e.start || e.end));
-    publishConfirmedShift(periodStart, entries);
-    alert(`${entries.length}件の確定シフトを発行しました`);
+  const removeEntryAt = (dateKey, entryIdx) => {
+    const list = entriesForDate(dateKey);
+    const target = list[entryIdx];
+    if (!target) return;
+    const periodStart = target.__periodStart;
+    const bucket = confirmedShifts.find((c) => c.periodStart === periodStart);
+    if (!bucket) return;
+    const newEntries = bucket.entries.filter((e) => {
+      return !(e.date === target.date && e.staffId === target.staffId && e.start === target.start && e.end === target.end);
+    });
+    updateConfirmedShift(periodStart, newEntries);
   };
 
-  const updateRow = (key, patch) => setDraft((prev) => ({ ...prev, [key]: { ...prev[key], ...patch } }));
-  const toggleDecide = (key) => updateRow(key, { decided: !draft[key].decided });
-  const removeRow = (key) => setDraft((prev) => { const next = { ...prev }; delete next[key]; return next; });
-  const addRow = (date, staffId) => {
+  const addEntry = (dateKey, staffId) => {
     const member = staff.find((s) => s.id === staffId);
     if (!member) return;
-    const key = member.name + "|" + date;
-    if (draft[key]) return;
-    setDraft((prev) => ({ ...prev, [key]: { staffId: member.id, staffName: member.name, date, start: "10:00", end: "19:00", note: "", decided: true } }));
+    // この日を含む periodStart を探す。既存があればそのバケットへ、なければ月単位で新規作成。
+    const existingBucket = confirmedShifts.find((c) => (c.entries || []).some((e) => e.date === dateKey));
+    const newEntry = { staffId: member.id, staffName: member.name, date: dateKey, start: "10:00", end: "19:00", note: "" };
+    if (existingBucket) {
+      updateConfirmedShift(existingBucket.periodStart, [...existingBucket.entries, newEntry]);
+    } else {
+      // この月の月初を periodStart として新規発行
+      const periodStart = `${year}-${String(month + 1).padStart(2, "0")}-01`;
+      publishConfirmedShift(periodStart, [newEntry]);
+    }
   };
 
-  // sums for header
-  const decidedCount = Object.values(draft).filter((e) => e.decided).length;
-  const totalCount = Object.values(draft).length;
+  // この月の統計
+  let monthEntryCount = 0;
+  for (let d = 1; d <= daysInMonth; d++) {
+    monthEntryCount += entriesForDate(dateKeyOfDay(d)).length;
+  }
+
+  const dowLabels = ["日", "月", "火", "水", "木", "金", "土"];
 
   return (
     <div className="flex flex-col gap-3">
+      {/* 月ナビ */}
       <div className="flex items-center gap-2">
-        <button onClick={() => shiftPeriod(-1)} className="press rounded-lg px-3 py-2" style={{ background: C.surfaceAlt, color: C.paper }}>◀</button>
-        <span style={{ flex: 1, textAlign: "center", fontFamily: FONT_MONO, fontSize: 13 }}>
-          {periodLabel(periodStart)} ({fmtDateKey(periodStart)}〜{fmtDateKey(lastDate)})
-        </span>
-        <button onClick={() => shiftPeriod(1)} className="press rounded-lg px-3 py-2" style={{ background: C.surfaceAlt, color: C.paper }}>▶</button>
+        <button onClick={goPrev} className="press rounded-lg px-3 py-2" style={{ background: C.surfaceAlt, color: C.paper, fontWeight: 700 }}>◀</button>
+        <div style={{ flex: 1, textAlign: "center" }}>
+          <div style={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 17 }}>{year}年 {month + 1}月</div>
+          <div style={{ fontSize: 10, color: C.muted, marginTop: 2 }}>シフト合計 {monthEntryCount}件 ・ 提出{reqsThisMonth.length}件</div>
+        </div>
+        <button onClick={goNext} className="press rounded-lg px-3 py-2" style={{ background: C.surfaceAlt, color: C.paper, fontWeight: 700 }}>▶</button>
+      </div>
+      <div className="flex justify-center">
+        <button onClick={goToday} className="press rounded-md px-3 py-1" style={{ border: `1px solid ${C.gold}`, color: C.gold, fontSize: 11, fontWeight: 700 }}>今月に戻る</button>
       </div>
 
-      <div style={{ fontSize: 11, color: C.muted }}>
-        提出{reqsForPeriod.length}人 ・ 希望{totalCount}件 ・ 決定{decidedCount}件
-        {existingConfirmed ? " ・ 発行済(再発行で上書き)" : ""}
+      <div style={{ fontSize: 11, color: C.muted, lineHeight: 1.5, background: C.surfaceAlt, padding: "6px 10px", borderRadius: 8 }}>
+        スタッフが提出したシフトはそのまま反映されています。日付をタップして訂正・削除・追加できます。
       </div>
 
-      {reqsForPeriod.length === 0 && !existingConfirmed && (
-        <div className="rounded-xl px-4 py-6 text-center" style={{ background: C.surface, border: `1px dashed ${C.line}`, color: C.muted, fontSize: 13 }}>
-          この期間の希望提出はまだありません
+      {/* カレンダーグリッド */}
+      <div>
+        <div className="grid grid-cols-7 gap-1" style={{ marginBottom: 4 }}>
+          {dowLabels.map((d, i) => (
+            <div key={d} className="text-center py-1" style={{ color: i === 0 ? C.coral : i === 6 ? "#4A90C2" : C.muted, fontWeight: 700, fontSize: 12 }}>{d}</div>
+          ))}
+        </div>
+        <div className="grid grid-cols-7 gap-1">
+          {Array.from({ length: totalCells }, (_, i) => {
+            const dayNum = i - firstDow + 1;
+            if (dayNum < 1 || dayNum > daysInMonth) {
+              return <div key={`blank-${i}`} style={{ minHeight: 100, background: "rgba(255,255,255,0.02)", borderRadius: 6 }} />;
+            }
+            const dateKey = dateKeyOfDay(dayNum);
+            const dow = (firstDow + dayNum - 1) % 7;
+            const isSat = dow === 6;
+            const isSun = dow === 0;
+            const isToday = dateKey === todayStr;
+            const isExpanded = expandedDate === dateKey;
+            const rows = entriesForDate(dateKey);
+            return (
+              <button
+                key={dateKey}
+                onClick={() => setExpandedDate(isExpanded ? null : dateKey)}
+                className="press rounded-md p-1.5 flex flex-col gap-1 text-left"
+                style={{
+                  background: isExpanded ? C.surfaceAlt2 : (isToday ? "rgba(232,185,75,0.14)" : C.surfaceAlt),
+                  border: `${isExpanded || isToday ? 2 : 1}px solid ${isExpanded ? C.gold : (isToday ? C.gold : C.line)}`,
+                  minHeight: 100,
+                }}
+              >
+                <div style={{ fontSize: 14, fontWeight: 700, color: isSat ? "#4A90C2" : isSun ? C.coral : C.paper, textAlign: "center", lineHeight: 1 }}>{dayNum}</div>
+                {rows.length === 0 ? (
+                  <div style={{ fontSize: 10, color: C.muted, textAlign: "center", marginTop: "auto", marginBottom: "auto" }}>—</div>
+                ) : (
+                  rows.slice(0, 3).map((e, idx) => (
+                    <div key={idx} style={{ background: C.surface, borderLeft: `3px solid ${C.gold}`, borderRadius: 4, padding: "2px 4px" }}>
+                      <div style={{ fontSize: 10, fontWeight: 700, lineHeight: 1.2, wordBreak: "break-all", overflow: "hidden", textOverflow: "ellipsis" }}>{e.staffName}</div>
+                      <div style={{ fontSize: 9, color: C.gold, fontFamily: FONT_MONO, marginTop: 1 }}>{e.start}-{e.end}</div>
+                    </div>
+                  ))
+                )}
+                {rows.length > 3 && (
+                  <div style={{ fontSize: 9, color: C.gold, textAlign: "center" }}>+{rows.length - 3}</div>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* 展開された日の編集 */}
+      {expandedDate && (
+        <div className="rounded-xl p-3 flex flex-col gap-2" style={{ background: C.surface, border: `1px solid ${C.gold}` }}>
+          <div className="flex items-center justify-between">
+            <span style={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 15 }}>
+              {(() => {
+                const [ey, em, ed] = expandedDate.split("-").map(Number);
+                const dow = new Date(ey, em - 1, ed).getDay();
+                return `${fmtDateKey(expandedDate)}(${dowLabels[dow]})`;
+              })()}
+            </span>
+            <button onClick={() => setExpandedDate(null)} style={{ color: C.muted, padding: 4 }}><X size={16} /></button>
+          </div>
+          {entriesForDate(expandedDate).length === 0 && (
+            <div style={{ fontSize: 11, color: C.muted }}>この日のシフトはまだありません。下から追加できます。</div>
+          )}
+          {entriesForDate(expandedDate).map((row, idx) => (
+            <div key={`${row.staffId}-${row.start}-${row.end}-${idx}`} className="rounded-lg p-2 flex flex-col gap-1.5" style={{ background: C.surfaceAlt, border: `1px solid ${C.line}` }}>
+              <div className="flex items-center justify-between">
+                <span style={{ fontSize: 13, fontWeight: 700 }}>{row.staffName}</span>
+                <button
+                  onClick={() => {
+                    if (confirm(`${row.staffName}さんの${expandedDate}(${row.start}-${row.end})を削除しますか?`)) {
+                      removeEntryAt(expandedDate, idx);
+                    }
+                  }}
+                  className="press rounded-full px-2.5 py-1 flex items-center gap-1"
+                  style={{ background: "rgba(226,105,79,0.15)", color: C.coral, fontSize: 11, fontWeight: 700 }}
+                >
+                  <Trash2 size={12} />
+                  削除
+                </button>
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="time"
+                  value={row.start}
+                  onChange={(e) => updateEntryAt(expandedDate, idx, { start: e.target.value })}
+                  style={{ ...inputStyle, fontFamily: FONT_MONO, padding: "6px 8px", fontSize: 13, flex: 1 }}
+                />
+                <span style={{ fontSize: 12, color: C.muted }}>〜</span>
+                <input
+                  type="time"
+                  value={row.end}
+                  onChange={(e) => updateEntryAt(expandedDate, idx, { end: e.target.value })}
+                  style={{ ...inputStyle, fontFamily: FONT_MONO, padding: "6px 8px", fontSize: 13, flex: 1 }}
+                />
+              </div>
+            </div>
+          ))}
+          <select
+            onChange={(e) => { if (e.target.value) { addEntry(expandedDate, e.target.value); e.target.value = ""; } }}
+            className="press"
+            style={{ ...inputStyle, fontFamily: FONT_BODY, color: C.gold, fontSize: 13, fontWeight: 700 }}
+            value=""
+          >
+            <option value="">+ スタッフを追加</option>
+            {staff.filter((s) => !entriesForDate(expandedDate).some((d) => d.staffId === s.id)).map((s) => (
+              <option key={s.id} value={s.id}>{s.name}</option>
+            ))}
+          </select>
+          <div style={{ fontSize: 10, color: C.muted, textAlign: "center", marginTop: 4 }}>変更は自動保存されます</div>
         </div>
       )}
 
-      {(reqsForPeriod.length > 0 || existingConfirmed) && (
-        <>
-          {/* calendar grid - half-month, aligned to weekdays, bigger cells for readability */}
-          <div className="grid grid-cols-7 gap-1.5" style={{ fontSize: 11 }}>
-            {["日", "月", "火", "水", "木", "金", "土"].map((d) => (
-              <div key={d} className="text-center py-1" style={{ color: C.muted, fontWeight: 700, fontSize: 11 }}>{d}</div>
-            ))}
-            {(() => {
-              // Add leading blanks so first date aligns to correct weekday (0=Sun)
-              const [fy, fm, fd] = dates[0].split("-").map(Number);
-              const firstDow = new Date(fy, fm - 1, fd).getDay();
-              return Array.from({ length: firstDow }, (_, i) => (
-                <div key={`blank-${i}`} />
-              ));
-            })()}
-            {dates.map((dk) => {
-              const [y, m, d] = dk.split("-").map(Number);
-              const dt = new Date(y, m - 1, d);
-              const isSat = dt.getDay() === 6;
-              const isSun = dt.getDay() === 0;
-              const rows = Object.entries(draft).filter(([_, e]) => e.date === dk);
-              const decidedRows = rows.filter(([_, e]) => e.decided);
-              const isExpanded = expandedDate === dk;
-              return (
-                <button
-                  key={dk}
-                  onClick={() => setExpandedDate(isExpanded ? null : dk)}
-                  className="press rounded-md p-2 flex flex-col gap-1.5 text-left"
-                  style={{
-                    background: isExpanded ? C.surfaceAlt2 : C.surface,
-                    border: `1px solid ${isExpanded ? C.gold : C.line}`,
-                    minHeight: 120,
-                  }}
-                >
-                  <div style={{ fontSize: 14, fontWeight: 700, color: isSat ? "#4A90C2" : isSun ? C.coral : C.paper }}>{d}</div>
-                  {rows.length === 0 ? (
-                    <div style={{ color: C.muted, fontSize: 11 }}>—</div>
-                  ) : (
-                    rows.slice(0, 4).map(([k, e]) => (
-                      <div key={k} style={{ borderLeft: `2px solid ${e.decided ? C.mint : C.gold}`, paddingLeft: 4 }}>
-                        <div style={{ fontSize: 11, fontWeight: 700, lineHeight: 1.2, wordBreak: "break-all" }}>
-                          {e.decided && <span style={{ color: C.mint, marginRight: 2 }}>✓</span>}
-                          {e.staffName}
-                        </div>
-                        <div style={{ fontSize: 10, fontFamily: FONT_MONO, color: C.muted, marginTop: 1 }}>{e.start}-{e.end}</div>
-                      </div>
-                    ))
-                  )}
-                  {rows.length > 4 && (
-                    <div style={{ fontSize: 10, color: C.gold }}>他{rows.length - 4}件</div>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* expanded day editor */}
-          {expandedDate && (
-            <div className="rounded-xl p-3 flex flex-col gap-2" style={{ background: C.surface, border: `1px solid ${C.gold}` }}>
-              <div className="flex items-center justify-between">
-                <span style={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 15 }}>{fmtDateKey(expandedDate)}</span>
-                <button onClick={() => setExpandedDate(null)} style={{ color: C.muted }}><X size={16} /></button>
-              </div>
-              {Object.entries(draft).filter(([_, e]) => e.date === expandedDate).length === 0 && (
-                <div style={{ fontSize: 11, color: C.muted }}>この日の希望提出はありません。下から追加できます。</div>
-              )}
-              {Object.entries(draft).filter(([_, e]) => e.date === expandedDate).map(([k, row]) => (
-                <div key={k} className="rounded-lg p-2 flex flex-col gap-1.5" style={{ background: row.decided ? "rgba(111,207,143,0.08)" : C.surfaceAlt, border: `1px solid ${row.decided ? C.mint : C.line}` }}>
-                  <div className="flex items-center justify-between">
-                    <span style={{ fontSize: 12, fontWeight: 700 }}>{row.staffName}</span>
-                    <div className="flex items-center gap-1">
-                      <button
-                        onClick={() => toggleDecide(k)}
-                        className="press rounded-full px-2.5 py-0.5"
-                        style={{ background: row.decided ? C.mint : C.surfaceAlt2, color: row.decided ? C.ink : C.muted, fontSize: 10, fontWeight: 700 }}
-                      >
-                        {row.decided ? "✓ 決定" : "決定する"}
-                      </button>
-                      <button onClick={() => removeRow(k)} style={{ color: C.muted, padding: 4 }}><X size={12} /></button>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="time"
-                      value={row.start}
-                      onChange={(e) => updateRow(k, { start: e.target.value })}
-                      style={{ ...inputStyle, fontFamily: FONT_MONO, padding: "5px 8px", fontSize: 12, flex: 1 }}
-                    />
-                    <span style={{ fontSize: 11, color: C.muted }}>〜</span>
-                    <input
-                      type="time"
-                      value={row.end}
-                      onChange={(e) => updateRow(k, { end: e.target.value })}
-                      style={{ ...inputStyle, fontFamily: FONT_MONO, padding: "5px 8px", fontSize: 12, flex: 1 }}
-                    />
-                  </div>
-                  {row.requestedStart && (row.requestedStart !== row.start || row.requestedEnd !== row.end) && (
-                    <div style={{ fontSize: 10, color: C.muted }}>希望: {row.requestedStart}-{row.requestedEnd}</div>
-                  )}
-                </div>
-              ))}
-              <select
-                onChange={(e) => { if (e.target.value) { addRow(expandedDate, e.target.value); e.target.value = ""; } }}
-                className="press"
-                style={{ ...inputStyle, fontFamily: FONT_BODY, color: C.gold, fontSize: 12 }}
-                value=""
-              >
-                <option value="">+ スタッフを追加</option>
-                {staff.filter((s) => !Object.values(draft).some((d) => d.date === expandedDate && d.staffId === s.id)).map((s) => (
-                  <option key={s.id} value={s.id}>{s.name}</option>
-                ))}
-              </select>
-            </div>
-          )}
-
-          <button onClick={publish} className="press rounded-xl py-3" style={{ background: decidedCount > 0 ? C.gold : C.surfaceAlt2, color: decidedCount > 0 ? C.ink : C.muted, fontWeight: 700, fontSize: 14 }} disabled={decidedCount === 0}>
-            決定した{decidedCount}件で確定シフトを発行
-          </button>
-        </>
-      )}
-
-      {reqsForPeriod.length > 0 && (
+      {/* 提出者一覧 */}
+      {reqsThisMonth.length > 0 && (
         <div className="flex flex-col gap-2 mt-2">
-          <div style={{ fontSize: 12, color: C.muted }}>提出者一覧</div>
-          {reqsForPeriod.map((r) => (
+          <div style={{ fontSize: 12, color: C.muted }}>{month + 1}月の提出履歴</div>
+          {reqsThisMonth.map((r) => (
             <div key={r.id} className="flex items-center justify-between rounded-lg px-3 py-2" style={{ background: C.surfaceAlt, border: `1px solid ${C.line}` }}>
               <div>
                 <div style={{ fontSize: 12 }}>{r.staffName}</div>
                 <div style={{ fontSize: 10, color: C.muted }}>{new Date(r.submittedAt).toLocaleString("ja-JP")}</div>
               </div>
-              <button onClick={() => deleteShiftRequest(r.id)} style={{ color: C.muted }}><Trash2 size={14} /></button>
+              <button onClick={() => deleteShiftRequest(r.id)} className="press rounded-full px-2 py-1" style={{ color: C.muted, fontSize: 10 }} title="提出履歴を削除(カレンダーのシフトは残ります)">
+                <Trash2 size={13} />
+              </button>
             </div>
           ))}
         </div>
