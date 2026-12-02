@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- BUILD: 2026-11-30T16:30:27+09:00 -->
+<!-- BUILD: 2026-12-03T02:16:57+09:00 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>トレぴ店舗管理システム</title>
@@ -45,7 +45,7 @@
   // ============================================================
   // BUILD_TIME — 新しい HTML をビルドするたび書き換わる
   // ============================================================
-  var BUILD_TIME = "2026-11-30T16:30:27+09:00";
+  var BUILD_TIME = "2026-12-03T02:16:57+09:00";
   window.__APP_BUILD_TIME = BUILD_TIME;
 
   // ============================================================
@@ -1645,24 +1645,47 @@ function businessDayNext(bdKey) {
 }
 
 // 業務日(9時-9時)単位の集計。既存の computeDailyStats と同じ形で返す。
-function computeBusinessDayStats(bdKey, oripaList, logsById, sessions) {
-  const byOripa = [];
-  let totalSales = 0, totalSlots = 0, totalPayout = 0;
+// ログ(現行) + dailySnapshots(リセット/終了で保存されたもの) を合算する。
+function computeBusinessDayStats(bdKey, oripaList, logsById, sessions, dailySnapshots = []) {
+  const byOripaMap = {}; // oripaId -> { oripaId, name, sales, slots, payout, snapshotIds: [] }
 
+  const bumpOripa = (oripaId, name, sales, slots, payout, snapshotId) => {
+    if (!byOripaMap[oripaId]) byOripaMap[oripaId] = { oripaId, name, sales: 0, slots: 0, payout: 0, snapshotIds: [] };
+    byOripaMap[oripaId].sales += sales;
+    byOripaMap[oripaId].slots += slots;
+    byOripaMap[oripaId].payout += payout;
+    if (snapshotId) byOripaMap[oripaId].snapshotIds.push(snapshotId);
+  };
+
+  // 1) 稼働中のログからの集計
   oripaList.forEach((o) => {
     const log = logsById[o.id] || [];
     const dayLog = log.filter((e) => businessDayKeyOf(e.ts) === bdKey);
     const guaranteeAmount = o.minGuarantee.enabled ? Number(o.minGuarantee.amount) || 0 : 0;
     const totals = computeTotals(dayLog, guaranteeAmount);
     if (totals.drawCount > 0 || totals.totalPayout > 0) {
-      byOripa.push({ oripaId: o.id, name: o.name, sales: totals.totalSpent, slots: totals.drawCount, payout: totals.totalPayout, profit: totals.totalSpent - totals.totalPayout });
+      bumpOripa(o.id, o.name, totals.totalSpent, totals.drawCount, totals.totalPayout, null);
     }
-    totalSales += totals.totalSpent;
-    totalSlots += totals.drawCount;
-    totalPayout += totals.totalPayout;
   });
 
-  byOripa.sort((a, b) => b.sales - a.sales);
+  // 2) リセット/終了で保存されたスナップショットも合算
+  (dailySnapshots || []).filter((s) => s.bdKey === bdKey).forEach((s) => {
+    bumpOripa(s.oripaId, s.oripaName, s.totalSpent || 0, s.drawCount || 0, s.totalPayout || 0, s.id);
+  });
+
+  const byOripa = Object.values(byOripaMap).map((o) => ({
+    oripaId: o.oripaId,
+    name: o.name,
+    sales: o.sales,
+    slots: o.slots,
+    payout: o.payout,
+    profit: o.sales - o.payout,
+    snapshotIds: o.snapshotIds,
+  })).sort((a, b) => b.sales - a.sales);
+
+  const totalSales = byOripa.reduce((a, o) => a + o.sales, 0);
+  const totalSlots = byOripa.reduce((a, o) => a + o.slots, 0);
+  const totalPayout = byOripa.reduce((a, o) => a + o.payout, 0);
 
   const visitorCount = (sessions || []).filter((s) => businessDayKeyOf(s.startTs) === bdKey).length;
   const grossProfit = totalSales - totalPayout;
@@ -2116,6 +2139,10 @@ function OripaCalculator() {
   const [inventory, setInventory] = useState([]); // [{id, name, purchasePrice, purchaseDate, qty, condition, serial, memo, createdAt, sales: [{id, soldPrice, soldDate, soldTo, qty, note, profit}]}]
   const [lastSettledAt, setLastSettledAt] = useState(0); // timestamp of last settleToday; sessions started before this are hidden from ActiveCustomers
   const [endedOripaArchive, setEndedOripaArchive] = useState([]); // 終了したオリパのスナップショット一覧(収支アーカイブ)
+  // 日次スナップショット: リセット/終了ボタンが押される直前の集計を保存することで、
+  // ログがクリアされても過去日の収支を復元できるようにする。
+  // [{ id, bdKey, oripaId, oripaName, totalSpent, totalPayout, drawCount, snapshotAt, reason }]
+  const [dailySnapshots, setDailySnapshots] = useState([]);
   const [cardDictionary, setCardDictionary] = useState([]); // 予測変換用のカード辞書 [{id, name, amount, amountForeign, rank}]
 
   // ---- initial load ----
@@ -2202,6 +2229,10 @@ function OripaCalculator() {
         if (r && r.value) setEndedOripaArchive(JSON.parse(r.value));
       } catch (e) {}
       try {
+        const r = await window.storage.get("oripa:dailySnapshots", true);
+        if (r && r.value) setDailySnapshots(JSON.parse(r.value));
+      } catch (e) {}
+      try {
         const r = await window.storage.get("oripa:cardDictionary", true);
         if (r && r.value) setCardDictionary(JSON.parse(r.value));
       } catch (e) {}
@@ -2269,6 +2300,7 @@ function OripaCalculator() {
         else if (key === "oripa:staffCompensation") setStaffCompensation(parsed || {});
         else if (key === "oripa:buybackDaily") setBuybackDaily(parsed || {});
         else if (key === "oripa:endedOripaArchive") setEndedOripaArchive(parsed || []);
+        else if (key === "oripa:dailySnapshots") setDailySnapshots(parsed || []);
         else if (key === "oripa:cardDictionary") setCardDictionary(parsed || []);
         else if (key === "oripa:attendanceApprovals") setAttendanceApprovals(parsed || {});
         else if (key === "oripa:dailyPayrollFinalized") setDailyPayrollFinalized(parsed || {});
@@ -2366,7 +2398,58 @@ function OripaCalculator() {
     setLogsById((prev) => ({ ...prev, [id]: newLog }));
     window.storage.set(`oripa:log:${id}`, JSON.stringify(newLog), true).catch(() => {});
   };
+  // 日次スナップショットの保存と編集
+  const saveDailySnapshots = (list) => {
+    setDailySnapshots(list);
+    writeTimestampedBackup("oripa:dailySnapshots", list);
+    window.storage.set("oripa:dailySnapshots", JSON.stringify(list), true).catch(() => {});
+  };
+  // 指定オリパの「業務日ごとの集計」をスナップショットとして保存する。
+  // リセット/終了の直前に呼ばれ、ログが消えても過去日の収支を維持できるようにする。
+  const snapshotOripaByBusinessDay = (oripaId, reason) => {
+    const src = oripaList.find((o) => o.id === oripaId);
+    if (!src) return;
+    const log = (logsById && logsById[oripaId]) || [];
+    if (log.length === 0) return;
+    const guaranteeAmount = (src.minGuarantee && src.minGuarantee.enabled) ? Number(src.minGuarantee.amount) || 0 : 0;
+    // 業務日ごとにログをグループ化
+    const byBd = {};
+    log.forEach((e) => {
+      if (!e || !e.ts) return;
+      const bd = businessDayKeyOf(e.ts);
+      if (!byBd[bd]) byBd[bd] = [];
+      byBd[bd].push(e);
+    });
+    const now = Date.now();
+    const newSnapshots = [];
+    Object.entries(byBd).forEach(([bdKey, entries]) => {
+      const totals = computeTotals(entries, guaranteeAmount);
+      if (totals.drawCount === 0 && totals.totalPayout === 0 && totals.totalSpent === 0) return;
+      newSnapshots.push({
+        id: uid(),
+        bdKey,
+        oripaId: src.id,
+        oripaName: src.name || "オリパ",
+        totalSpent: totals.totalSpent,
+        totalPayout: totals.totalPayout,
+        drawCount: totals.drawCount,
+        snapshotAt: now,
+        reason: reason || "manual",
+      });
+    });
+    if (newSnapshots.length === 0) return;
+    saveDailySnapshots([...dailySnapshots, ...newSnapshots]);
+  };
+  const updateDailySnapshot = (snapshotId, patch) => {
+    saveDailySnapshots(dailySnapshots.map((s) => (s.id === snapshotId ? { ...s, ...patch, editedAt: Date.now() } : s)));
+  };
+  const deleteDailySnapshot = (snapshotId) => {
+    saveDailySnapshots(dailySnapshots.filter((s) => s.id !== snapshotId));
+  };
+
   const clearLog = (id) => {
+    // リセットの直前にスナップショットを保存(ログを失っても過去日の収支を保持)
+    snapshotOripaByBusinessDay(id, "reset");
     setLogsById((prev) => ({ ...prev, [id]: [] }));
     window.storage.set(`oripa:log:${id}`, JSON.stringify([]), true).catch(() => {});
   };
@@ -2463,6 +2546,8 @@ function OripaCalculator() {
   const endOripaWithArchive = (id) => {
     const src = oripaList.find((o) => o.id === id);
     if (!src) return;
+    // 終了直前に業務日単位のスナップショットを保存(収支タブで過去日が消えないように)
+    snapshotOripaByBusinessDay(id, "ended");
     const log = (logsById && logsById[id]) || [];
     const guaranteeAmount = (src.minGuarantee && src.minGuarantee.enabled) ? Number(src.minGuarantee.amount) || 0 : 0;
     const totals = computeTotals(log, guaranteeAmount);
@@ -3082,6 +3167,9 @@ function OripaCalculator() {
               dailyPayrollFinalized={dailyPayrollFinalized}
               finalizeDailyPayroll={finalizeDailyPayroll}
               unfinalizeDailyPayroll={unfinalizeDailyPayroll}
+              dailySnapshots={dailySnapshots}
+              updateDailySnapshot={updateDailySnapshot}
+              deleteDailySnapshot={deleteDailySnapshot}
               inventory={inventory}
               addInventoryItem={addInventoryItem}
               updateInventoryItem={updateInventoryItem}
@@ -3742,6 +3830,9 @@ function StoreShell({
   dailyPayrollFinalized,
   finalizeDailyPayroll,
   unfinalizeDailyPayroll,
+  dailySnapshots,
+  updateDailySnapshot,
+  deleteDailySnapshot,
   inventory,
   addInventoryItem,
   updateInventoryItem,
@@ -3881,6 +3972,9 @@ function StoreShell({
           dailyPayrollFinalized={dailyPayrollFinalized}
           finalizeDailyPayroll={finalizeDailyPayroll}
           unfinalizeDailyPayroll={unfinalizeDailyPayroll}
+          dailySnapshots={dailySnapshots}
+          updateDailySnapshot={updateDailySnapshot}
+          deleteDailySnapshot={deleteDailySnapshot}
         />
       )}
       {storeSubTab === "shift" && adminUnlocked && (
@@ -5255,7 +5349,7 @@ function CustomerDetail({ customer, sessions, oripaList, logsById, onBack, updat
 }
 
 // ---------- STORE: 本日 / 日次精算 ----------
-function DailyDashboard({ oripaList, logsById, sessions, settlements, settleToday, updateSettlement, expenses, addExpense, deleteExpense, timePunches, staff, staffCompensation, buybackDaily, saveBuybackDaily, dailyPayrollFinalized = {}, finalizeDailyPayroll, unfinalizeDailyPayroll }) {
+function DailyDashboard({ oripaList, logsById, sessions, settlements, settleToday, updateSettlement, expenses, addExpense, deleteExpense, timePunches, staff, staffCompensation, buybackDaily, saveBuybackDaily, dailyPayrollFinalized = {}, finalizeDailyPayroll, unfinalizeDailyPayroll, dailySnapshots = [], updateDailySnapshot = () => {}, deleteDailySnapshot = () => {} }) {
   const key = todayKey();
   const settled = settlements.find((s) => s.dateKey === key);
   const live = computeDailyStats(key, oripaList, logsById, sessions);
@@ -5352,7 +5446,7 @@ function DailyDashboard({ oripaList, logsById, sessions, settlements, settleToda
       </div>
 
       {view === "biz" && (
-        <BusinessDayView oripaList={oripaList} logsById={logsById} sessions={sessions} />
+        <BusinessDayView oripaList={oripaList} logsById={logsById} sessions={sessions} dailySnapshots={dailySnapshots} updateDailySnapshot={updateDailySnapshot} deleteDailySnapshot={deleteDailySnapshot} />
       )}
 
       {view === "report" && (
@@ -5701,27 +5795,34 @@ function SettlementDetail({ settlement, onBack, updateSettlement }) {
 // 9時-9時サイクルの業務日ごとに清算を表示するビュー。
 // 自動集計は毎朝9時に発生: ページを開いている間、9時を跨ぐと自動で当日表示に切り替わる。
 // 保存は不要(ログの timestamp から常時再計算)。
-function BusinessDayView({ oripaList, logsById, sessions }) {
+function BusinessDayView({ oripaList, logsById, sessions, dailySnapshots = [], updateDailySnapshot = () => {}, deleteDailySnapshot = () => {} }) {
   const [bdKey, setBdKey] = useState(() => businessTodayKey());
+  const [editingSnapId, setEditingSnapId] = useState(null);
+  const [editDraft, setEditDraft] = useState({ totalSpent: "", totalPayout: "", drawCount: "" });
 
-  // 自動集計: 毎分現在の業務日を確認し、9時を跨いだら当日に切替
-  useEffect(() => {
-    const id = setInterval(() => {
-      const nowBd = businessTodayKey();
-      setBdKey((prev) => {
-        // ユーザーが過去日を見ているなら勝手に動かさない: 「今日」のままの場合だけ追従。
-        // = 前回表示が businessTodayKey で、かつ現在時刻の businessTodayKey と異なったら更新。
-        if (prev === nowBd) return prev;
-        // 「今日(いまから見たら前日)」に設定されていた場合のみ切り替える。
-        // (前日を指定していたのではなく、昨日9時にページを開いて「今日」のまま放置したケース)
-        return prev;
-      });
-    }, 60 * 1000);
-    return () => clearInterval(id);
-  }, []);
-
-  const stats = useMemo(() => computeBusinessDayStats(bdKey, oripaList, logsById, sessions), [bdKey, oripaList, logsById, sessions]);
+  const stats = useMemo(() => computeBusinessDayStats(bdKey, oripaList, logsById, sessions, dailySnapshots), [bdKey, oripaList, logsById, sessions, dailySnapshots]);
   const isToday = bdKey === businessTodayKey();
+
+  // この業務日に属するスナップショット(リセット/終了で保存されたもの) - 個別訂正用
+  const snapsForDay = (dailySnapshots || []).filter((s) => s.bdKey === bdKey);
+
+  const beginEditSnap = (snap) => {
+    setEditingSnapId(snap.id);
+    setEditDraft({
+      totalSpent: String(snap.totalSpent || 0),
+      totalPayout: String(snap.totalPayout || 0),
+      drawCount: String(snap.drawCount || 0),
+    });
+  };
+  const saveEditSnap = () => {
+    if (!editingSnapId) return;
+    updateDailySnapshot(editingSnapId, {
+      totalSpent: Number(editDraft.totalSpent) || 0,
+      totalPayout: Number(editDraft.totalPayout) || 0,
+      drawCount: Number(editDraft.drawCount) || 0,
+    });
+    setEditingSnapId(null);
+  };
 
   return (
     <div className="flex flex-col gap-3">
@@ -5794,9 +5895,67 @@ function BusinessDayView({ oripaList, logsById, sessions }) {
         )}
       </div>
 
+      {/* リセット/終了時の保存スナップショット: 個別訂正可能 */}
+      {snapsForDay.length > 0 && (
+        <div className="rounded-xl p-3 flex flex-col gap-2" style={{ background: C.surface, border: `1px solid ${C.line}` }}>
+          <div style={{ fontSize: 12, color: C.gold, fontWeight: 700 }}>保存済み集計(リセット/終了時)</div>
+          <div style={{ fontSize: 10, color: C.muted, marginBottom: 2 }}>
+            オリパをリセット・終了した時点で、その日の集計を自動保存した内容です。間違いがあれば訂正できます。
+          </div>
+          {snapsForDay.map((snap) => (
+            <div key={snap.id} className="rounded-lg p-2.5 flex flex-col gap-1.5" style={{ background: C.surfaceAlt, border: `1px solid ${C.line}` }}>
+              <div className="flex items-center justify-between">
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontSize: 12, fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{snap.oripaName}</div>
+                  <div style={{ fontSize: 9, color: C.muted, fontFamily: FONT_MONO }}>
+                    {new Date(snap.snapshotAt).toLocaleString("ja-JP")} / {snap.reason === "ended" ? "終了時" : snap.reason === "reset" ? "リセット時" : "手動"}
+                    {snap.editedAt ? " ・ 訂正済み" : ""}
+                  </div>
+                </div>
+                <div className="flex gap-1">
+                  {editingSnapId !== snap.id && (
+                    <button onClick={() => beginEditSnap(snap)} className="press rounded-md px-2 py-1" style={{ border: `1px solid ${C.gold}`, color: C.gold, fontSize: 10, fontWeight: 700 }}>訂正</button>
+                  )}
+                  <button onClick={() => deleteDailySnapshot(snap.id)} className="press rounded-md px-2 py-1" style={{ background: "rgba(226,105,79,0.15)", color: C.coral, fontSize: 10, fontWeight: 700 }}>削除</button>
+                </div>
+              </div>
+              {editingSnapId === snap.id ? (
+                <div className="flex flex-col gap-1.5">
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <div>
+                      <div style={{ fontSize: 9, color: C.muted }}>売上</div>
+                      <input type="number" inputMode="numeric" value={editDraft.totalSpent} onChange={(e) => setEditDraft((p) => ({ ...p, totalSpent: e.target.value }))} style={{ ...inputStyle, padding: "4px 6px", fontSize: 12, fontFamily: FONT_MONO }} />
+                    </div>
+                    <div>
+                      <div style={{ fontSize: 9, color: C.muted }}>景品</div>
+                      <input type="number" inputMode="numeric" value={editDraft.totalPayout} onChange={(e) => setEditDraft((p) => ({ ...p, totalPayout: e.target.value }))} style={{ ...inputStyle, padding: "4px 6px", fontSize: 12, fontFamily: FONT_MONO }} />
+                    </div>
+                    <div>
+                      <div style={{ fontSize: 9, color: C.muted }}>口数</div>
+                      <input type="number" inputMode="numeric" value={editDraft.drawCount} onChange={(e) => setEditDraft((p) => ({ ...p, drawCount: e.target.value }))} style={{ ...inputStyle, padding: "4px 6px", fontSize: 12, fontFamily: FONT_MONO }} />
+                    </div>
+                  </div>
+                  <div className="flex gap-1.5">
+                    <button onClick={() => setEditingSnapId(null)} className="press flex-1 rounded-md py-1.5" style={{ border: `1px solid ${C.line}`, color: C.muted, fontSize: 11 }}>キャンセル</button>
+                    <button onClick={saveEditSnap} className="press flex-1 rounded-md py-1.5" style={{ background: C.gold, color: C.ink, fontSize: 11, fontWeight: 700 }}>保存</button>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex justify-between" style={{ fontSize: 10, color: C.muted, fontFamily: FONT_MONO }}>
+                  <span>売上 {yen(snap.totalSpent)}</span>
+                  <span>景品 {yen(snap.totalPayout)}</span>
+                  <span>{snap.drawCount}口</span>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
       <div style={{ fontSize: 10, color: C.muted, textAlign: "center", lineHeight: 1.6 }}>
         毎朝9時に次の業務日へ自動切替。<br/>
-        夜の売上が翌日にカウントされないよう、24時以降の記録もこの「業務日」に含まれます。
+        夜の売上が翌日にカウントされないよう、24時以降の記録もこの「業務日」に含まれます。<br/>
+        オリパのリセット/終了時には、その日の集計を自動で保存します。
       </div>
     </div>
   );
