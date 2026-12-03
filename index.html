@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- BUILD: 2026-12-03T16:47:20+09:00 -->
+<!-- BUILD: 2026-12-03T17:27:19+09:00 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>トレぴ店舗管理システム</title>
@@ -45,7 +45,7 @@
   // ============================================================
   // BUILD_TIME — 新しい HTML をビルドするたび書き換わる
   // ============================================================
-  var BUILD_TIME = "2026-12-03T16:47:20+09:00";
+  var BUILD_TIME = "2026-12-03T17:27:19+09:00";
   window.__APP_BUILD_TIME = BUILD_TIME;
 
   // ============================================================
@@ -3848,7 +3848,6 @@ function StoreShell({
     { key: "customers", label: "お客様", icon: UserSearch, admin: true },
     { key: "finance", label: "経費・給与", icon: PercentCircle, admin: true },
     { key: "staffAdmin", label: "スタッフ管理", icon: Users, admin: true },
-    { key: "license", label: "販売管理", icon: Lock, admin: true },
   ];
   const tabs = baseTabs.filter((t) => !t.admin || adminUnlocked);
 
@@ -4040,15 +4039,14 @@ function StoreShell({
           timePunches={timePunches}
         />
       )}
-      {storeSubTab === "license" && adminUnlocked && <LicenseManager />}
     </div>
   );
 }
 
 // ---------- STORE: ライセンス管理(他店販売用) ----------
-// 他店に販売した「オリパ導入店舗管理システム」のライセンスをFirestoreで管理する。
-// `licenses/{storeId}` に { storeName, paidUntil, status } を保持する。
-// 他店アプリは起動時にこのドキュメントを読んで有効期限を判定する。
+// 【トレピ本体からは削除】専用の license-admin.html に分離した。
+// この関数は使われていないが、将来的な参照用に残している。
+// eslint-disable-next-line no-unused-vars
 function LicenseManager() {
   const [licenses, setLicenses] = useState([]);
   const [loading, setLoading] = useState(true);
