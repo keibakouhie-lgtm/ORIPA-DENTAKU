@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- BUILD: 2026-12-03T02:16:57+09:00 -->
+<!-- BUILD: 2026-12-03T16:47:20+09:00 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>トレぴ店舗管理システム</title>
@@ -45,7 +45,7 @@
   // ============================================================
   // BUILD_TIME — 新しい HTML をビルドするたび書き換わる
   // ============================================================
-  var BUILD_TIME = "2026-12-03T02:16:57+09:00";
+  var BUILD_TIME = "2026-12-03T16:47:20+09:00";
   window.__APP_BUILD_TIME = BUILD_TIME;
 
   // ============================================================
@@ -3848,6 +3848,7 @@ function StoreShell({
     { key: "customers", label: "お客様", icon: UserSearch, admin: true },
     { key: "finance", label: "経費・給与", icon: PercentCircle, admin: true },
     { key: "staffAdmin", label: "スタッフ管理", icon: Users, admin: true },
+    { key: "license", label: "販売管理", icon: Lock, admin: true },
   ];
   const tabs = baseTabs.filter((t) => !t.admin || adminUnlocked);
 
@@ -4039,6 +4040,244 @@ function StoreShell({
           timePunches={timePunches}
         />
       )}
+      {storeSubTab === "license" && adminUnlocked && <LicenseManager />}
+    </div>
+  );
+}
+
+// ---------- STORE: ライセンス管理(他店販売用) ----------
+// 他店に販売した「オリパ導入店舗管理システム」のライセンスをFirestoreで管理する。
+// `licenses/{storeId}` に { storeName, paidUntil, status } を保持する。
+// 他店アプリは起動時にこのドキュメントを読んで有効期限を判定する。
+function LicenseManager() {
+  const [licenses, setLicenses] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [err, setErr] = useState(null);
+  const [newId, setNewId] = useState("");
+  const [newName, setNewName] = useState("");
+  const [newMonths, setNewMonths] = useState("1");
+  const [editingId, setEditingId] = useState(null);
+  const [editDraft, setEditDraft] = useState({});
+
+  const FB_PROJECT = "torepi-store";
+  const FB_API_KEY = "AIzaSyB8mS7AKtMAA_WWXjWGEnNgxrt2xOfXtbE";
+  const baseUrl = `https://firestore.googleapis.com/v1/projects/${FB_PROJECT}/databases/(default)/documents/licenses`;
+
+  const refresh = async () => {
+    setLoading(true); setErr(null);
+    try {
+      const res = await fetch(`${baseUrl}?key=${FB_API_KEY}&pageSize=200`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      const docs = (data.documents || []).map((d) => {
+        const f = d.fields || {};
+        const id = d.name.split("/").pop();
+        return {
+          id,
+          storeName: f.storeName?.stringValue || "",
+          paidUntil: f.paidUntil?.timestampValue || f.paidUntil?.stringValue || "",
+          status: f.status?.stringValue || "active",
+          notes: f.notes?.stringValue || "",
+        };
+      });
+      setLicenses(docs.sort((a, b) => a.id.localeCompare(b.id)));
+    } catch (e) {
+      setErr(e.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+  useEffect(() => { refresh(); }, []);
+
+  const writeDoc = async (storeId, fields) => {
+    const url = `${baseUrl}/${encodeURIComponent(storeId)}?key=${FB_API_KEY}`;
+    const body = { fields: {} };
+    if (fields.storeName != null) body.fields.storeName = { stringValue: fields.storeName };
+    if (fields.paidUntil != null) body.fields.paidUntil = { timestampValue: fields.paidUntil };
+    if (fields.status != null) body.fields.status = { stringValue: fields.status };
+    if (fields.notes != null) body.fields.notes = { stringValue: fields.notes };
+    const res = await fetch(url, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.json();
+  };
+  const deleteDoc = async (storeId) => {
+    const url = `${baseUrl}/${encodeURIComponent(storeId)}?key=${FB_API_KEY}`;
+    const res = await fetch(url, { method: "DELETE" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  };
+
+  const addLicense = async () => {
+    if (!newId.trim()) return;
+    const months = Math.max(1, Number(newMonths) || 1);
+    const until = new Date(); until.setMonth(until.getMonth() + months);
+    try {
+      await writeDoc(newId.trim(), { storeName: newName.trim(), paidUntil: until.toISOString(), status: "active" });
+      setNewId(""); setNewName(""); setNewMonths("1");
+      await refresh();
+    } catch (e) { alert("追加失敗: " + e.message); }
+  };
+  const extendLicense = async (lic, months) => {
+    const base = lic.paidUntil ? new Date(lic.paidUntil) : new Date();
+    const now = new Date();
+    const start = base > now ? base : now;
+    start.setMonth(start.getMonth() + months);
+    try {
+      await writeDoc(lic.id, { paidUntil: start.toISOString(), status: "active" });
+      await refresh();
+    } catch (e) { alert("延長失敗: " + e.message); }
+  };
+  const suspend = async (lic) => {
+    try { await writeDoc(lic.id, { status: "suspended" }); await refresh(); }
+    catch (e) { alert("停止失敗: " + e.message); }
+  };
+  const resume = async (lic) => {
+    try { await writeDoc(lic.id, { status: "active" }); await refresh(); }
+    catch (e) { alert("再開失敗: " + e.message); }
+  };
+  const remove = async (lic) => {
+    if (!confirm(`「${lic.storeName || lic.id}」のライセンスを完全に削除しますか?`)) return;
+    try { await deleteDoc(lic.id); await refresh(); }
+    catch (e) { alert("削除失敗: " + e.message); }
+  };
+  const beginEdit = (lic) => {
+    setEditingId(lic.id);
+    setEditDraft({
+      storeName: lic.storeName,
+      paidUntil: lic.paidUntil ? lic.paidUntil.slice(0, 10) : "",
+      status: lic.status,
+      notes: lic.notes,
+    });
+  };
+  const saveEdit = async (lic) => {
+    try {
+      await writeDoc(lic.id, {
+        storeName: editDraft.storeName,
+        paidUntil: editDraft.paidUntil ? new Date(editDraft.paidUntil).toISOString() : null,
+        status: editDraft.status,
+        notes: editDraft.notes,
+      });
+      setEditingId(null);
+      await refresh();
+    } catch (e) { alert("更新失敗: " + e.message); }
+  };
+
+  const now = Date.now();
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div>
+        <div className="flex items-center gap-2">
+          <Lock size={18} color={C.gold} />
+          <span style={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 17 }}>販売管理(他店ライセンス)</span>
+        </div>
+        <div style={{ fontSize: 11, color: C.muted, marginTop: 4, lineHeight: 1.5 }}>
+          他店に販売した「オリパ導入店舗管理システム」のライセンスを管理します。<br/>
+          入金確認後に「+1ヶ月延長」、料金未納なら「停止」で即時ロックできます。
+        </div>
+      </div>
+
+      {err && (
+        <div className="rounded-lg px-3 py-2" style={{ background: "rgba(226,105,79,0.12)", border: `1px solid ${C.coral}`, color: C.coral, fontSize: 11 }}>
+          エラー: {err}
+        </div>
+      )}
+
+      {/* 新規追加 */}
+      <div className="rounded-xl p-3 flex flex-col gap-2" style={{ background: C.surface, border: `1px solid ${C.line}` }}>
+        <div style={{ fontSize: 12, color: C.gold, fontWeight: 700 }}>新規店舗を追加</div>
+        <input value={newId} onChange={(e) => setNewId(e.target.value)} placeholder="店舗ID (例: osaka-shop-01)" style={{ ...inputStyle, fontFamily: FONT_MONO, fontSize: 13 }} />
+        <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="店舗名 (例: 大阪店)" style={inputStyle} />
+        <div className="flex items-center gap-2">
+          <span style={{ fontSize: 12, color: C.muted }}>契約期間</span>
+          <input type="number" value={newMonths} onChange={(e) => setNewMonths(e.target.value)} style={{ ...inputStyle, width: 70, fontFamily: FONT_MONO }} />
+          <span style={{ fontSize: 12, color: C.muted }}>ヶ月</span>
+          <button onClick={addLicense} className="press rounded-lg px-4 py-2 ml-auto" style={{ background: C.gold, color: C.ink, fontWeight: 700, fontSize: 13 }}>+ 追加</button>
+        </div>
+      </div>
+
+      {/* ライセンス一覧 */}
+      <div className="flex items-center justify-between">
+        <span style={{ fontSize: 12, color: C.muted }}>契約店舗 {licenses.length}件</span>
+        <button onClick={refresh} className="press rounded-md px-3 py-1" style={{ border: `1px solid ${C.gold}`, color: C.gold, fontSize: 11, fontWeight: 700 }}>更新</button>
+      </div>
+
+      {loading ? (
+        <div style={{ fontSize: 12, color: C.muted, textAlign: "center", padding: "20px 0" }}>読み込み中...</div>
+      ) : licenses.length === 0 ? (
+        <div className="rounded-xl px-4 py-6 text-center" style={{ background: C.surface, border: `1px dashed ${C.line}`, color: C.muted, fontSize: 12 }}>
+          まだ契約店舗はありません
+        </div>
+      ) : (
+        <div className="flex flex-col gap-2">
+          {licenses.map((lic) => {
+            const paidMs = lic.paidUntil ? new Date(lic.paidUntil).getTime() : 0;
+            const expired = paidMs && paidMs < now;
+            const suspended = lic.status === "suspended";
+            const remDays = paidMs ? Math.ceil((paidMs - now) / 86400000) : null;
+            const statusColor = suspended ? C.coral : expired ? C.coral : (remDays != null && remDays <= 7) ? C.gold : C.mint;
+            return (
+              <div key={lic.id} className="rounded-xl p-3 flex flex-col gap-2" style={{ background: C.surface, border: `1px solid ${statusColor}` }}>
+                <div className="flex items-start justify-between gap-2">
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 14, color: C.paper }}>{lic.storeName || "(店舗名未設定)"}</div>
+                    <div style={{ fontSize: 10, fontFamily: FONT_MONO, color: C.muted }}>{lic.id}</div>
+                  </div>
+                  <span style={{ fontSize: 10, fontWeight: 700, color: C.ink, background: statusColor, borderRadius: 999, padding: "2px 10px" }}>
+                    {suspended ? "停止中" : expired ? "期限切れ" : remDays != null && remDays <= 7 ? `残${remDays}日` : "有効"}
+                  </span>
+                </div>
+                {editingId === lic.id ? (
+                  <div className="flex flex-col gap-2 rounded-lg p-2" style={{ background: C.surfaceAlt, border: `1px solid ${C.line}` }}>
+                    <input value={editDraft.storeName || ""} onChange={(e) => setEditDraft((p) => ({ ...p, storeName: e.target.value }))} placeholder="店舗名" style={{ ...inputStyle, fontSize: 12 }} />
+                    <div className="flex items-center gap-2">
+                      <span style={{ fontSize: 11, color: C.muted, minWidth: 60 }}>有効期限</span>
+                      <input type="date" value={editDraft.paidUntil || ""} onChange={(e) => setEditDraft((p) => ({ ...p, paidUntil: e.target.value }))} style={{ ...inputStyle, fontSize: 12, fontFamily: FONT_MONO, flex: 1 }} />
+                    </div>
+                    <select value={editDraft.status || "active"} onChange={(e) => setEditDraft((p) => ({ ...p, status: e.target.value }))} style={{ ...inputStyle, fontSize: 12 }}>
+                      <option value="active">active (有効)</option>
+                      <option value="suspended">suspended (停止)</option>
+                    </select>
+                    <input value={editDraft.notes || ""} onChange={(e) => setEditDraft((p) => ({ ...p, notes: e.target.value }))} placeholder="メモ" style={{ ...inputStyle, fontSize: 12 }} />
+                    <div className="flex gap-2">
+                      <button onClick={() => setEditingId(null)} className="press flex-1 rounded-lg py-2" style={{ border: `1px solid ${C.line}`, color: C.muted, fontSize: 12 }}>キャンセル</button>
+                      <button onClick={() => saveEdit(lic)} className="press flex-1 rounded-lg py-2" style={{ background: C.gold, color: C.ink, fontSize: 12, fontWeight: 700 }}>保存</button>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex justify-between" style={{ fontSize: 11, color: C.muted, fontFamily: FONT_MONO }}>
+                      <span>有効期限</span>
+                      <span style={{ color: C.paper, fontWeight: 700 }}>{paidMs ? new Date(paidMs).toLocaleDateString("ja-JP") : "未設定"}</span>
+                    </div>
+                    {lic.notes && <div style={{ fontSize: 11, color: C.muted }}>📝 {lic.notes}</div>}
+                    <div className="grid grid-cols-2 gap-2">
+                      <button onClick={() => extendLicense(lic, 1)} className="press rounded-lg py-2" style={{ background: C.mint, color: C.ink, fontSize: 12, fontWeight: 700 }}>+1ヶ月延長</button>
+                      <button onClick={() => extendLicense(lic, 12)} className="press rounded-lg py-2" style={{ background: "rgba(111,207,143,0.18)", color: C.mint, fontSize: 12, fontWeight: 700, border: `1px solid ${C.mint}` }}>+1年延長</button>
+                      {suspended ? (
+                        <button onClick={() => resume(lic)} className="press rounded-lg py-2" style={{ background: C.gold, color: C.ink, fontSize: 12, fontWeight: 700 }}>再開</button>
+                      ) : (
+                        <button onClick={() => suspend(lic)} className="press rounded-lg py-2" style={{ background: "rgba(226,105,79,0.18)", color: C.coral, fontSize: 12, fontWeight: 700, border: `1px solid ${C.coral}` }}>停止</button>
+                      )}
+                      <button onClick={() => beginEdit(lic)} className="press rounded-lg py-2" style={{ border: `1px solid ${C.line}`, color: C.muted, fontSize: 12 }}>編集</button>
+                    </div>
+                    <button onClick={() => remove(lic)} className="press" style={{ color: C.coral, fontSize: 10, textAlign: "right" }}>🗑 削除</button>
+                  </>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      <div className="rounded-lg p-3" style={{ background: C.surfaceAlt, border: `1px solid ${C.line}`, fontSize: 10, color: C.muted, lineHeight: 1.7 }}>
+        <div style={{ fontWeight: 700, color: C.gold, marginBottom: 4 }}>📘 使い方</div>
+        1. 新規契約: 店舗ID(英数字)+店舗名+契約月数で「+追加」<br/>
+        2. 入金確認: 該当店舗の「+1ヶ月延長」(自動で +1ヶ月)<br/>
+        3. 滞納: 「停止」で即時ロック(次回起動時にロック画面表示)<br/>
+        4. 店舗IDは納品時のHTMLに埋め込むIDと一致させる<br/>
+        <br/>
+        ※ 全変更はFirestoreの licenses/{"{storeId}"} に即時反映される。
+      </div>
     </div>
   );
 }
