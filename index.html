@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- BUILD: 2026-12-03T18:33:40+09:00 -->
+<!-- BUILD: 2026-12-03T18:39:40+09:00 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>トレぴ店舗管理システム</title>
@@ -45,7 +45,7 @@
   // ============================================================
   // BUILD_TIME — 新しい HTML をビルドするたび書き換わる
   // ============================================================
-  var BUILD_TIME = "2026-12-03T18:33:40+09:00";
+  var BUILD_TIME = "2026-12-03T18:39:40+09:00";
   window.__APP_BUILD_TIME = BUILD_TIME;
 
   // ============================================================
@@ -6041,7 +6041,7 @@ function BusinessDayView({ oripaList, logsById, sessions, dailySnapshots = [], u
   const stats = useMemo(() => computeBusinessDayStats(bdKey, oripaList, logsById, sessions, dailySnapshots), [bdKey, oripaList, logsById, sessions, dailySnapshots]);
   const isToday = bdKey === businessTodayKey();
 
-  // 顧客×オリパ単位の詳細リスト
+  // 顧客×オリパ単位の詳細リスト (営業中(endTs=null)のセッションも含む)
   const sessionDetails = useMemo(() => {
     const oripaById = {};
     oripaList.forEach((o) => (oripaById[o.id] = o));
@@ -6059,6 +6059,7 @@ function BusinessDayView({ oripaList, logsById, sessions, dailySnapshots = [], u
           customerName: s.customerName || "(不明)",
           oripaName: s.oripaName || (oripa && oripa.name) || "(オリパ不明)",
           isForeign: !!s.isForeign,
+          isActive: !s.endTs, // 営業中(まだ終わっていない)
           paymentMode: s.paymentMode,
           timeStr: `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`,
           drawCount: totals.drawCount || 0,
@@ -6070,6 +6071,7 @@ function BusinessDayView({ oripaList, logsById, sessions, dailySnapshots = [], u
       })
       .sort((a, b) => a.startTs - b.startTs);
   }, [bdKey, oripaList, logsById, sessions]);
+  const activeCount = sessionDetails.filter((s) => s.isActive).length;
 
   // CSV出力: この業務日の全セッションを「顧客×オリパ」で1行ずつ出す。
   // スプレッドシートで読み込む用途。
@@ -6240,6 +6242,7 @@ function BusinessDayView({ oripaList, logsById, sessions, dailySnapshots = [], u
         </div>
         <div style={{ fontSize: 10, color: C.muted, textAlign: "center" }}>
           {stats.totalSlots}口消化 ・ 来店{stats.visitorCount}組
+          {activeCount > 0 && <span style={{ color: C.gold, fontWeight: 700, marginLeft: 6 }}>・ 営業中{activeCount}組含む</span>}
         </div>
       </div>
 
@@ -6296,11 +6299,12 @@ function BusinessDayView({ oripaList, logsById, sessions, dailySnapshots = [], u
                           <span style={{ textAlign: "right" }}>粗利</span>
                         </div>
                         {customersForOripa.map((r) => (
-                          <div key={r.id} className="rounded-md" style={{ background: C.surfaceAlt, border: `1px solid ${C.line}`, display: "grid", gridTemplateColumns: "48px 1fr 70px 70px 80px", gap: 4, fontSize: 11, alignItems: "center", padding: "6px" }}>
-                            <span style={{ fontFamily: FONT_MONO, color: C.muted, fontSize: 10 }}>{r.timeStr}</span>
+                          <div key={r.id} className="rounded-md" style={{ background: r.isActive ? "rgba(232,185,75,0.08)" : C.surfaceAlt, border: `1px solid ${r.isActive ? C.gold : C.line}`, display: "grid", gridTemplateColumns: "48px 1fr 70px 70px 80px", gap: 4, fontSize: 11, alignItems: "center", padding: "6px" }}>
+                            <span style={{ fontFamily: FONT_MONO, color: r.isActive ? C.gold : C.muted, fontSize: 10, fontWeight: r.isActive ? 700 : 400 }}>{r.timeStr}</span>
                             <span style={{ fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={r.customerName}>
                               {r.customerName}
                               {r.isForeign && <span style={{ fontSize: 8, color: C.gold, marginLeft: 3 }}>外</span>}
+                              {r.isActive && <span style={{ fontSize: 8, color: C.ink, background: C.gold, marginLeft: 4, padding: "1px 5px", borderRadius: 999, fontWeight: 700 }}>営業中</span>}
                             </span>
                             <span style={{ textAlign: "right", fontFamily: FONT_MONO, fontSize: 11 }}>{r.payout > 0 ? yen(r.payout) : "—"}</span>
                             <span style={{ textAlign: "right", fontFamily: FONT_MONO, fontSize: 11 }}>{yen(r.spent)}</span>
@@ -6343,10 +6347,11 @@ function BusinessDayView({ oripaList, logsById, sessions, dailySnapshots = [], u
           </div>
           {/* データ行 */}
           {sessionDetails.map((r) => (
-            <div key={r.id} className="rounded-md p-2" style={{ background: C.surfaceAlt, border: `1px solid ${C.line}`, display: "grid", gridTemplateColumns: "1fr 1fr 85px 85px 85px", gap: 4, fontSize: 12, alignItems: "center" }}>
+            <div key={r.id} className="rounded-md p-2" style={{ background: r.isActive ? "rgba(232,185,75,0.08)" : C.surfaceAlt, border: `1px solid ${r.isActive ? C.gold : C.line}`, display: "grid", gridTemplateColumns: "1fr 1fr 85px 85px 85px", gap: 4, fontSize: 12, alignItems: "center" }}>
               <span style={{ fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={r.customerName}>
                 {r.customerName}
                 {r.isForeign && <span style={{ fontSize: 9, color: C.gold, marginLeft: 3 }}>外</span>}
+                {r.isActive && <span style={{ fontSize: 9, color: C.ink, background: C.gold, marginLeft: 4, padding: "1px 5px", borderRadius: 999, fontWeight: 700 }}>営業中</span>}
               </span>
               <span style={{ color: C.paper, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 11 }} title={r.oripaName}>
                 {r.oripaName}
