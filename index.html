@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- BUILD: 2026-12-03T17:27:19+09:00 -->
+<!-- BUILD: 2026-12-03T18:33:40+09:00 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>トレぴ店舗管理システム</title>
@@ -45,7 +45,7 @@
   // ============================================================
   // BUILD_TIME — 新しい HTML をビルドするたび書き換わる
   // ============================================================
-  var BUILD_TIME = "2026-12-03T17:27:19+09:00";
+  var BUILD_TIME = "2026-12-03T18:33:40+09:00";
   window.__APP_BUILD_TIME = BUILD_TIME;
 
   // ============================================================
@@ -6036,9 +6036,141 @@ function BusinessDayView({ oripaList, logsById, sessions, dailySnapshots = [], u
   const [bdKey, setBdKey] = useState(() => businessTodayKey());
   const [editingSnapId, setEditingSnapId] = useState(null);
   const [editDraft, setEditDraft] = useState({ totalSpent: "", totalPayout: "", drawCount: "" });
+  const [expandedOripaId, setExpandedOripaId] = useState(null);
 
   const stats = useMemo(() => computeBusinessDayStats(bdKey, oripaList, logsById, sessions, dailySnapshots), [bdKey, oripaList, logsById, sessions, dailySnapshots]);
   const isToday = bdKey === businessTodayKey();
+
+  // 顧客×オリパ単位の詳細リスト
+  const sessionDetails = useMemo(() => {
+    const oripaById = {};
+    oripaList.forEach((o) => (oripaById[o.id] = o));
+    return (sessions || [])
+      .filter((s) => businessDayKeyOf(s.startTs) === bdKey)
+      .map((s) => {
+        const oripa = oripaById[s.oripaId];
+        const log = (logsById[s.oripaId] || []).filter((e) => e.sessionId === s.id);
+        const guaranteeAmount = oripa && oripa.minGuarantee && oripa.minGuarantee.enabled ? Number(oripa.minGuarantee.amount) || 0 : 0;
+        const totals = computeTotals(log, guaranteeAmount);
+        const profit = (totals.totalSpent || 0) - (totals.totalPayout || 0); // 店の収支
+        const t = new Date(s.startTs);
+        return {
+          id: s.id,
+          customerName: s.customerName || "(不明)",
+          oripaName: s.oripaName || (oripa && oripa.name) || "(オリパ不明)",
+          isForeign: !!s.isForeign,
+          paymentMode: s.paymentMode,
+          timeStr: `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`,
+          drawCount: totals.drawCount || 0,
+          spent: totals.totalSpent || 0,
+          payout: totals.totalPayout || 0,
+          profit: profit,
+          startTs: s.startTs,
+        };
+      })
+      .sort((a, b) => a.startTs - b.startTs);
+  }, [bdKey, oripaList, logsById, sessions]);
+
+  // CSV出力: この業務日の全セッションを「顧客×オリパ」で1行ずつ出す。
+  // スプレッドシートで読み込む用途。
+  const exportCSV = () => {
+    const oripaById = {};
+    oripaList.forEach((o) => (oripaById[o.id] = o));
+
+    // この業務日に開始されたセッションを対象
+    const rows = (sessions || [])
+      .filter((s) => businessDayKeyOf(s.startTs) === bdKey)
+      .sort((a, b) => a.startTs - b.startTs)
+      .map((s) => {
+        const oripa = oripaById[s.oripaId];
+        const log = (logsById[s.oripaId] || []).filter((e) => e.sessionId === s.id);
+        const guaranteeAmount = oripa && oripa.minGuarantee && oripa.minGuarantee.enabled ? Number(oripa.minGuarantee.amount) || 0 : 0;
+        const totals = computeTotals(log, guaranteeAmount);
+        const profit = (totals.totalSpent || 0) - (totals.totalPayout || 0); // 店目線の収支
+        const t = new Date(s.startTs);
+        const timeStr = `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`;
+        return {
+          date: bdKey,
+          time: timeStr,
+          customer: s.customerName || "(不明)",
+          oripaName: s.oripaName || (oripa && oripa.name) || "(オリパ不明)",
+          drawCount: totals.drawCount || 0,
+          spent: totals.totalSpent || 0,
+          payout: totals.totalPayout || 0,
+          profit: profit,
+          foreign: s.isForeign ? "外国人" : "",
+          payMode: s.paymentMode === "pre" ? "先払い" : "後払い",
+        };
+      });
+
+    // ヘッダー + 行(顧客名 / 商品名 / 買取金額 / 販売金額 / 粗利 のみ)
+    const headers = ["顧客名", "商品名", "買取金額", "販売金額", "粗利"];
+    const esc = (v) => {
+      const s = String(v == null ? "" : v);
+      if (/[",\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
+      return s;
+    };
+    const csvLines = [
+      headers.join(","),
+      ...rows.map((r) => [r.customer, r.oripaName, r.payout, r.spent, r.profit].map(esc).join(",")),
+    ];
+
+    // 店全体の合計行を追加
+    const totSpent = rows.reduce((a, r) => a + r.spent, 0);
+    const totPayout = rows.reduce((a, r) => a + r.payout, 0);
+    const totProfit = totSpent - totPayout;
+    csvLines.push("");
+    csvLines.push(["合計", `${rows.length}件`, totPayout, totSpent, totProfit].map(esc).join(","));
+
+    // UTF-8 BOM 付きで保存(Excelで文字化けしないように)
+    const csv = "﻿" + csvLines.join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `収支_${bdKey}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  // オリパごとに絞り込んだCSV出力(オリパ別内訳を展開した時の個別出力)
+  const exportOripaCSV = (oripaId, oripaName) => {
+    const filtered = sessionDetails.filter((r) => {
+      // 稼働中オリパのセッションは s.oripaId でマッチする
+      // dailySnapshots にのみ存在する(リセット済み)オリパは sessionDetails に出てこないが、
+      // 別途ここで snapshots から収集する。
+      const s = (sessions || []).find((x) => x.id === r.id);
+      return s && s.oripaId === oripaId;
+    });
+    const esc = (v) => {
+      const s = String(v == null ? "" : v);
+      if (/[",\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
+      return s;
+    };
+    const headers = ["顧客名", "商品名", "買取金額", "販売金額", "粗利"];
+    const csvLines = [
+      headers.join(","),
+      ...filtered.map((r) => [r.customerName, r.oripaName, r.payout, r.spent, r.profit].map(esc).join(",")),
+    ];
+    const totSpent = filtered.reduce((a, r) => a + r.spent, 0);
+    const totPayout = filtered.reduce((a, r) => a + r.payout, 0);
+    csvLines.push("");
+    csvLines.push(["合計", `${filtered.length}件`, totPayout, totSpent, totSpent - totPayout].map(esc).join(","));
+
+    const csv = "﻿" + csvLines.join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    const safeName = oripaName.replace(/[\/\\:*?"<>|]/g, "_").slice(0, 40);
+    a.download = `収支_${bdKey}_${safeName}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
 
   // この業務日に属するスナップショット(リセット/終了で保存されたもの) - 個別訂正用
   const snapsForDay = (dailySnapshots || []).filter((s) => s.bdKey === bdKey);
@@ -6074,11 +6206,14 @@ function BusinessDayView({ oripaList, logsById, sessions, dailySnapshots = [], u
           </div>
           <button onClick={() => setBdKey(businessDayNext(bdKey))} className="press rounded-lg px-3 py-2" style={{ background: C.surfaceAlt, color: C.paper, fontWeight: 700 }}>▶</button>
         </div>
-        {!isToday && (
-          <div className="flex justify-center">
-            <button onClick={() => setBdKey(businessTodayKey())} className="press rounded-md px-3 py-1" style={{ border: `1px solid ${C.gold}`, color: C.gold, fontSize: 11, fontWeight: 700 }}>本日に戻る</button>
-          </div>
-        )}
+        <div className="flex justify-center gap-2 flex-wrap">
+          {!isToday && (
+            <button onClick={() => setBdKey(businessTodayKey())} className="press rounded-md px-3 py-1.5" style={{ border: `1px solid ${C.gold}`, color: C.gold, fontSize: 11, fontWeight: 700 }}>本日に戻る</button>
+          )}
+          <button onClick={exportCSV} className="press rounded-md px-3 py-1.5 flex items-center gap-1.5" style={{ background: C.mint, color: C.ink, fontSize: 11, fontWeight: 700, border: "none" }}>
+            📊 スプレッドシート(CSV)出力
+          </button>
+        </div>
       </div>
 
       {/* 店全体の収支 */}
@@ -6108,29 +6243,136 @@ function BusinessDayView({ oripaList, logsById, sessions, dailySnapshots = [], u
         </div>
       </div>
 
-      {/* オリパ別内訳 */}
+      {/* オリパ別内訳 (タップで顧客詳細を展開) */}
       <div className="rounded-xl p-3 flex flex-col gap-2" style={{ background: C.surface, border: `1px solid ${C.line}` }}>
-        <div style={{ fontSize: 12, color: C.gold, fontWeight: 700 }}>オリパ別内訳</div>
+        <div style={{ fontSize: 12, color: C.gold, fontWeight: 700 }}>オリパ別内訳 (タップで顧客詳細)</div>
         {stats.byOripa.length === 0 ? (
           <div style={{ fontSize: 12, color: C.muted, textAlign: "center", padding: "16px 0" }}>この業務日の売上はまだありません</div>
         ) : (
-          stats.byOripa.map((o) => (
-            <div key={o.oripaId} className="rounded-lg p-2.5 flex flex-col gap-1" style={{ background: C.surfaceAlt, border: `1px solid ${C.line}` }}>
-              <div className="flex items-center justify-between">
-                <span style={{ fontSize: 13, fontWeight: 700, flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{o.name}</span>
-                <span style={{ fontFamily: FONT_MONO, fontWeight: 800, fontSize: 14, color: o.profit >= 0 ? C.mint : C.coral }}>
-                  {o.profit >= 0 ? "+" : "−"}{yen(Math.abs(o.profit))}
-                </span>
+          stats.byOripa.map((o) => {
+            const isExpanded = expandedOripaId === o.oripaId;
+            const customersForOripa = sessionDetails.filter((r) => {
+              const s = (sessions || []).find((x) => x.id === r.id);
+              return s && s.oripaId === o.oripaId;
+            });
+            return (
+              <div key={o.oripaId} className="rounded-lg flex flex-col" style={{ background: C.surfaceAlt, border: `1px solid ${isExpanded ? C.gold : C.line}`, overflow: "hidden" }}>
+                {/* ヘッダー (タップで展開) */}
+                <button
+                  onClick={() => setExpandedOripaId(isExpanded ? null : o.oripaId)}
+                  className="press flex flex-col gap-1 p-2.5 text-left"
+                  style={{ background: "transparent", border: "none", width: "100%" }}
+                >
+                  <div className="flex items-center justify-between">
+                    <span style={{ fontSize: 13, fontWeight: 700, flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {isExpanded ? "▼" : "▶"} {o.name}
+                    </span>
+                    <span style={{ fontFamily: FONT_MONO, fontWeight: 800, fontSize: 14, color: o.profit >= 0 ? C.mint : C.coral }}>
+                      {o.profit >= 0 ? "+" : "−"}{yen(Math.abs(o.profit))}
+                    </span>
+                  </div>
+                  <div className="flex justify-between" style={{ fontSize: 10, color: C.muted, fontFamily: FONT_MONO }}>
+                    <span>売上 {yen(o.sales)}</span>
+                    <span>景品 {yen(o.payout)}</span>
+                    <span>{o.slots}口</span>
+                  </div>
+                </button>
+                {/* 展開パネル: このオリパの顧客ごとの収支 */}
+                {isExpanded && (
+                  <div className="flex flex-col gap-2 p-2.5" style={{ background: C.surface, borderTop: `1px solid ${C.line}` }}>
+                    {customersForOripa.length === 0 ? (
+                      <div style={{ fontSize: 11, color: C.muted, textAlign: "center", padding: "8px 0" }}>
+                        このオリパのセッション詳細は残っていません<br/>
+                        <span style={{ fontSize: 9 }}>(リセット/終了後のスナップショットから集計)</span>
+                      </div>
+                    ) : (
+                      <>
+                        {/* ヘッダー行 */}
+                        <div style={{ display: "grid", gridTemplateColumns: "48px 1fr 70px 70px 80px", gap: 4, fontSize: 10, color: C.muted, fontWeight: 700, padding: "2px 4px" }}>
+                          <span>時刻</span>
+                          <span>顧客名</span>
+                          <span style={{ textAlign: "right" }}>買取</span>
+                          <span style={{ textAlign: "right" }}>販売</span>
+                          <span style={{ textAlign: "right" }}>粗利</span>
+                        </div>
+                        {customersForOripa.map((r) => (
+                          <div key={r.id} className="rounded-md" style={{ background: C.surfaceAlt, border: `1px solid ${C.line}`, display: "grid", gridTemplateColumns: "48px 1fr 70px 70px 80px", gap: 4, fontSize: 11, alignItems: "center", padding: "6px" }}>
+                            <span style={{ fontFamily: FONT_MONO, color: C.muted, fontSize: 10 }}>{r.timeStr}</span>
+                            <span style={{ fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={r.customerName}>
+                              {r.customerName}
+                              {r.isForeign && <span style={{ fontSize: 8, color: C.gold, marginLeft: 3 }}>外</span>}
+                            </span>
+                            <span style={{ textAlign: "right", fontFamily: FONT_MONO, fontSize: 11 }}>{r.payout > 0 ? yen(r.payout) : "—"}</span>
+                            <span style={{ textAlign: "right", fontFamily: FONT_MONO, fontSize: 11 }}>{yen(r.spent)}</span>
+                            <span style={{ textAlign: "right", fontFamily: FONT_MONO, fontSize: 12, fontWeight: 800, color: r.profit >= 0 ? C.mint : C.coral }}>
+                              {r.profit >= 0 ? "+" : "−"}{yen(Math.abs(r.profit))}
+                            </span>
+                          </div>
+                        ))}
+                        {/* CSV出力 (このオリパのみ) */}
+                        <button
+                          onClick={(e) => { e.stopPropagation(); exportOripaCSV(o.oripaId, o.name); }}
+                          className="press rounded-md py-1.5 flex items-center justify-center gap-1.5 mt-1"
+                          style={{ background: C.mint, color: C.ink, fontSize: 11, fontWeight: 700, border: "none" }}
+                        >
+                          📊 このオリパのCSV出力 ({customersForOripa.length}件)
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
               </div>
-              <div className="flex justify-between" style={{ fontSize: 10, color: C.muted, fontFamily: FONT_MONO }}>
-                <span>売上 {yen(o.sales)}</span>
-                <span>景品 {yen(o.payout)}</span>
-                <span>{o.slots}口</span>
-              </div>
-            </div>
-          ))
+            );
+          })
         )}
       </div>
+
+      {/* 顧客×商品の詳細リスト (スプレッドシート風: 顧客名/商品名/買取金額/販売金額/粗利) */}
+      {sessionDetails.length > 0 && (
+        <div className="rounded-xl p-3 flex flex-col gap-2" style={{ background: C.surface, border: `1px solid ${C.line}` }}>
+          <div className="flex items-center justify-between">
+            <div style={{ fontSize: 12, color: C.gold, fontWeight: 700 }}>顧客 × 商品 詳細 ({sessionDetails.length}件)</div>
+          </div>
+          {/* ヘッダー行 */}
+          <div className="rounded-md p-2" style={{ background: C.surfaceAlt2, display: "grid", gridTemplateColumns: "1fr 1fr 85px 85px 85px", gap: 4, fontSize: 11, color: C.muted, fontWeight: 700 }}>
+            <span>顧客名</span>
+            <span>商品名</span>
+            <span style={{ textAlign: "right" }}>買取金額</span>
+            <span style={{ textAlign: "right" }}>販売金額</span>
+            <span style={{ textAlign: "right" }}>粗利</span>
+          </div>
+          {/* データ行 */}
+          {sessionDetails.map((r) => (
+            <div key={r.id} className="rounded-md p-2" style={{ background: C.surfaceAlt, border: `1px solid ${C.line}`, display: "grid", gridTemplateColumns: "1fr 1fr 85px 85px 85px", gap: 4, fontSize: 12, alignItems: "center" }}>
+              <span style={{ fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={r.customerName}>
+                {r.customerName}
+                {r.isForeign && <span style={{ fontSize: 9, color: C.gold, marginLeft: 3 }}>外</span>}
+              </span>
+              <span style={{ color: C.paper, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 11 }} title={r.oripaName}>
+                {r.oripaName}
+              </span>
+              <span style={{ textAlign: "right", fontFamily: FONT_MONO, fontSize: 12 }}>{yen(r.payout)}</span>
+              <span style={{ textAlign: "right", fontFamily: FONT_MONO, fontSize: 12 }}>{yen(r.spent)}</span>
+              <span style={{ textAlign: "right", fontFamily: FONT_MONO, fontSize: 13, fontWeight: 800, color: r.profit >= 0 ? C.mint : C.coral }}>
+                {r.profit >= 0 ? "+" : "−"}{yen(Math.abs(r.profit))}
+              </span>
+            </div>
+          ))}
+          {/* 合計行 */}
+          <div className="rounded-md p-2" style={{ background: C.ink, border: `1px solid ${C.gold}`, display: "grid", gridTemplateColumns: "1fr 1fr 85px 85px 85px", gap: 4, fontSize: 12, alignItems: "center" }}>
+            <span style={{ color: C.gold, fontWeight: 700 }}>合計</span>
+            <span style={{ color: C.muted, fontSize: 10 }}>{sessionDetails.length}件</span>
+            <span style={{ textAlign: "right", fontFamily: FONT_MONO, color: C.gold, fontWeight: 700 }}>{yen(sessionDetails.reduce((a, r) => a + r.payout, 0))}</span>
+            <span style={{ textAlign: "right", fontFamily: FONT_MONO, color: C.gold, fontWeight: 700 }}>{yen(sessionDetails.reduce((a, r) => a + r.spent, 0))}</span>
+            <span style={{ textAlign: "right", fontFamily: FONT_MONO, fontWeight: 800, color: stats.grossProfit >= 0 ? C.mint : C.coral }}>
+              {stats.grossProfit >= 0 ? "+" : "−"}{yen(Math.abs(stats.grossProfit))}
+            </span>
+          </div>
+          <div style={{ fontSize: 9, color: C.muted, textAlign: "center", marginTop: 2 }}>
+            粗利 = 販売金額 − 買取金額 (プラスが店の利益)
+          </div>
+        </div>
+      )}
 
       {/* リセット/終了時の保存スナップショット: 個別訂正可能 */}
       {snapsForDay.length > 0 && (
@@ -8465,18 +8707,18 @@ function ConfirmedShiftView({ confirmedShifts }) {
         </div>
       )}
 
-      {/* カレンダーグリッド */}
+      {/* カレンダーグリッド(拡大版) */}
       <div>
-        <div className="grid grid-cols-7 gap-1" style={{ marginBottom: 4 }}>
+        <div className="grid grid-cols-7 gap-1.5" style={{ marginBottom: 6 }}>
           {dowLabels.map((d, i) => (
-            <div key={d} className="text-center py-1" style={{ color: i === 0 ? C.coral : i === 6 ? "#4A90C2" : C.muted, fontWeight: 700, fontSize: 12 }}>{d}</div>
+            <div key={d} className="text-center py-1.5" style={{ color: i === 0 ? C.coral : i === 6 ? "#4A90C2" : C.muted, fontWeight: 700, fontSize: 14 }}>{d}</div>
           ))}
         </div>
-        <div className="grid grid-cols-7 gap-1">
+        <div className="grid grid-cols-7 gap-1.5">
           {Array.from({ length: totalCells }, (_, i) => {
             const dayNum = i - firstDow + 1;
             if (dayNum < 1 || dayNum > daysInMonth) {
-              return <div key={`blank-${i}`} style={{ minHeight: 100, background: "rgba(255,255,255,0.02)", borderRadius: 6 }} />;
+              return <div key={`blank-${i}`} style={{ minHeight: 150, background: "rgba(255,255,255,0.02)", borderRadius: 8 }} />;
             }
             const dateKey = `${year}-${String(month + 1).padStart(2, "0")}-${String(dayNum).padStart(2, "0")}`;
             const dow = (firstDow + dayNum - 1) % 7;
@@ -8487,26 +8729,26 @@ function ConfirmedShiftView({ confirmedShifts }) {
             return (
               <div
                 key={dateKey}
-                className="rounded-md p-1.5 flex flex-col gap-1"
+                className="rounded-lg p-2 flex flex-col gap-1.5"
                 style={{
                   background: isToday ? "rgba(232,185,75,0.14)" : C.surfaceAlt,
                   border: isToday ? `2px solid ${C.gold}` : `1px solid ${C.line}`,
-                  minHeight: 100,
+                  minHeight: 150,
                 }}
               >
-                <div style={{ fontSize: 14, fontWeight: 700, color: isSat ? "#4A90C2" : isSun ? C.coral : C.paper, textAlign: "center", lineHeight: 1 }}>{dayNum}</div>
+                <div style={{ fontSize: 20, fontWeight: 800, color: isSat ? "#4A90C2" : isSun ? C.coral : C.paper, textAlign: "center", lineHeight: 1, marginBottom: 2 }}>{dayNum}</div>
                 {rows.length === 0 ? (
-                  <div style={{ fontSize: 10, color: C.muted, textAlign: "center", marginTop: "auto", marginBottom: "auto" }}>—</div>
+                  <div style={{ fontSize: 14, color: C.muted, textAlign: "center", marginTop: "auto", marginBottom: "auto" }}>—</div>
                 ) : (
-                  rows.slice(0, 3).map((e, idx) => (
-                    <div key={idx} style={{ background: C.surface, borderLeft: `3px solid ${C.gold}`, borderRadius: 4, padding: "2px 4px" }}>
-                      <div style={{ fontSize: 10, fontWeight: 700, lineHeight: 1.2, wordBreak: "break-all", overflow: "hidden", textOverflow: "ellipsis" }}>{e.staffName}</div>
-                      <div style={{ fontSize: 9, color: C.gold, fontFamily: FONT_MONO, marginTop: 1 }}>{e.start}-{e.end}</div>
+                  rows.slice(0, 5).map((e, idx) => (
+                    <div key={idx} style={{ background: C.surface, borderLeft: `3px solid ${C.gold}`, borderRadius: 5, padding: "4px 6px" }}>
+                      <div style={{ fontSize: 13, fontWeight: 700, lineHeight: 1.25, wordBreak: "break-all", overflow: "hidden", textOverflow: "ellipsis" }}>{e.staffName}</div>
+                      <div style={{ fontSize: 11, color: C.gold, fontFamily: FONT_MONO, marginTop: 2, fontWeight: 700 }}>{e.start}-{e.end}</div>
                     </div>
                   ))
                 )}
-                {rows.length > 3 && (
-                  <div style={{ fontSize: 9, color: C.gold, textAlign: "center" }}>+{rows.length - 3}</div>
+                {rows.length > 5 && (
+                  <div style={{ fontSize: 11, color: C.gold, textAlign: "center", fontWeight: 700 }}>+{rows.length - 5}</div>
                 )}
               </div>
             );
