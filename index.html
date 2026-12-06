@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- BUILD: 2026-12-06T14:51:29+09:00 -->
+<!-- BUILD: 2026-12-06T15:01:39+09:00 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>トレぴ店舗管理システム</title>
@@ -45,7 +45,7 @@
   // ============================================================
   // BUILD_TIME — 新しい HTML をビルドするたび書き換わる
   // ============================================================
-  var BUILD_TIME = "2026-12-06T14:51:29+09:00";
+  var BUILD_TIME = "2026-12-06T15:01:39+09:00";
   window.__APP_BUILD_TIME = BUILD_TIME;
 
   // ============================================================
@@ -4361,31 +4361,36 @@ function ActiveCustomers({ oripaList, logsById, sessions, customers, staff = [],
           .slice(0, 5)
       : [];
 
-  // 【スタッフ専用・隠しコード】お客様名入力欄に次のコードを入れて「追加」すると、
-  // 排出済あたりの表示切替(スタッフモード ⇄ お客様モード)が起きる。
-  // 画面には何も見えず、お客様には判らない。sessionStorage でブラウザのタブ単位に保持し、
+  // 【スタッフ専用】排出済あたりの表示切替
+  // お客様名の入力欄の横にある小さなドットを「3回連続タップ」で切替。
+  // 見た目はUIの装飾なので、お客様には判らない。sessionStorage でブラウザのタブ単位に保持し、
   // ページリロードでお客様モードに戻る。
-  const SECRET_REVEAL_CODE = "0000";
   const toggleRevealMode = () => {
     let current = false;
     try { current = sessionStorage.getItem("oripa:revealTaken") === "1"; } catch (e) {}
     const next = !current;
     try { sessionStorage.setItem("oripa:revealTaken", next ? "1" : "0"); } catch (e) {}
-    // 開いている全 SessionCard に通知
     try { window.dispatchEvent(new CustomEvent("oripa:revealToggle", { detail: { on: next } })); } catch (e) {}
     try { if (navigator.vibrate) navigator.vibrate(30); } catch (e) {}
   };
-
-  const submit = () => {
-    const trimmed = (name || "").trim();
-    // 隠しコード検出: お客様名が特別なコードならセッション作成せず切替のみ
-    if (trimmed === SECRET_REVEAL_CODE) {
+  // 隠しドットの連続タップ検知 (1秒以内に3回)
+  const secretTapCountRef = useRef(0);
+  const secretTapTimerRef = useRef(null);
+  const handleSecretTap = () => {
+    secretTapCountRef.current += 1;
+    if (secretTapTimerRef.current) clearTimeout(secretTapTimerRef.current);
+    if (secretTapCountRef.current >= 3) {
+      secretTapCountRef.current = 0;
       toggleRevealMode();
-      setName("");
       return;
     }
-    if (!trimmed || !oripaId) return;
-    // 先払いでも開始時点は 0。支払い済み金額はセッション画面から追加する運用。
+    secretTapTimerRef.current = setTimeout(() => {
+      secretTapCountRef.current = 0;
+    }, 1000);
+  };
+
+  const submit = () => {
+    if (!name.trim() || !oripaId) return;
     startSession(name, oripaId, isForeign, true, staffId || null, paymentMode, 0);
     setName("");
     setIsForeign(false);
@@ -4412,18 +4417,46 @@ function ActiveCustomers({ oripaList, logsById, sessions, customers, staff = [],
         <div className="rounded-xl p-4 flex flex-col gap-3" style={{ background: C.surface, border: `1px solid ${C.line}` }}>
           <div className="relative">
             <label style={labelStyle}>お客様名</label>
-            <input
-              value={name}
-              onChange={(e) => {
-                setName(e.target.value);
-                setShowSuggestions(true);
-              }}
-              onFocus={() => setShowSuggestions(true)}
-              style={{ ...inputStyle, fontFamily: FONT_BODY }}
-              placeholder="例: 田中さん"
-              autoFocus
-              autoComplete="off"
-            />
+            <div style={{ position: "relative" }}>
+              <input
+                value={name}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  setShowSuggestions(true);
+                }}
+                onFocus={() => setShowSuggestions(true)}
+                style={{ ...inputStyle, fontFamily: FONT_BODY, paddingRight: 32 }}
+                placeholder="例: 田中さん"
+                autoFocus
+                autoComplete="off"
+              />
+              {/* 【スタッフ専用・隠しコマンド】入力欄の右端にある小さなドットを3回タップで、
+                  排出済あたりの表示を切替。お客様にはUIの装飾にしか見えない。 */}
+              <button
+                type="button"
+                onClick={handleSecretTap}
+                aria-label=""
+                tabIndex={-1}
+                style={{
+                  position: "absolute",
+                  right: 10,
+                  top: "50%",
+                  transform: "translateY(-50%)",
+                  width: 14,
+                  height: 14,
+                  padding: 0,
+                  border: "none",
+                  background: "transparent",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  cursor: "default",
+                  outline: "none",
+                }}
+              >
+                <span style={{ display: "inline-block", width: 4, height: 4, borderRadius: "50%", background: "#3a3f48", opacity: 0.6 }} />
+              </button>
+            </div>
             {showSuggestions && nameSuggestions.length > 0 && (
               <div
                 className="absolute left-0 right-0 mt-1 rounded-lg overflow-hidden z-10"
