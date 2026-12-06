@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- BUILD: 2026-12-06T15:43:39+09:00 -->
+<!-- BUILD: 2026-12-06T17:43:54+09:00 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>トレぴ店舗管理システム</title>
@@ -45,7 +45,7 @@
   // ============================================================
   // BUILD_TIME — 新しい HTML をビルドするたび書き換わる
   // ============================================================
-  var BUILD_TIME = "2026-12-06T15:43:39+09:00";
+  var BUILD_TIME = "2026-12-06T17:43:54+09:00";
   window.__APP_BUILD_TIME = BUILD_TIME;
 
   // 【セーフティ】排出済切替は毎起動 OFF から始める(お客様の前で開いた時に誤って ON のままにならないよう)
@@ -8865,26 +8865,26 @@ function ConfirmedShiftView({ confirmedShifts }) {
               <button
                 key={dateKey}
                 onClick={() => setExpandedDate(isExpanded ? null : dateKey)}
-                className="press rounded-lg p-2 flex flex-col gap-1.5 text-left"
+                className="press rounded-lg p-1.5 flex flex-col gap-1 text-left"
                 style={{
                   background: isExpanded ? C.surfaceAlt2 : (isToday ? "rgba(232,185,75,0.14)" : C.surfaceAlt),
                   border: `${isExpanded || isToday ? 2 : 1}px solid ${isExpanded ? C.gold : (isToday ? C.gold : C.line)}`,
-                  minHeight: 180,
+                  minHeight: 210,
                 }}
               >
-                <div style={{ fontSize: 20, fontWeight: 800, color: isSat ? "#4A90C2" : isSun ? C.coral : C.paper, textAlign: "center", lineHeight: 1, marginBottom: 2 }}>{dayNum}</div>
+                <div style={{ fontSize: 18, fontWeight: 800, color: isSat ? "#4A90C2" : isSun ? C.coral : C.paper, textAlign: "center", lineHeight: 1, marginBottom: 2 }}>{dayNum}</div>
                 {rows.length === 0 ? (
                   <div style={{ fontSize: 14, color: C.muted, textAlign: "center", marginTop: "auto", marginBottom: "auto" }}>—</div>
                 ) : (
-                  rows.slice(0, 5).map((e, idx) => (
-                    <div key={idx} style={{ background: C.surface, borderLeft: `3px solid ${C.gold}`, borderRadius: 5, padding: "4px 6px" }}>
-                      <div style={{ fontSize: 14, fontWeight: 700, lineHeight: 1.2, wordBreak: "break-all", whiteSpace: "normal" }}>{e.staffName}</div>
-                      <div style={{ fontSize: 12, color: C.gold, fontFamily: FONT_MONO, marginTop: 2, fontWeight: 700 }}>{e.start}-{e.end}</div>
+                  rows.slice(0, 6).map((e, idx) => (
+                    <div key={idx} style={{ background: C.surface, borderLeft: `3px solid ${C.gold}`, borderRadius: 4, padding: "3px 5px" }}>
+                      <div style={{ fontSize: 12, fontWeight: 700, lineHeight: 1.15, wordBreak: "break-all", whiteSpace: "normal" }}>{e.staffName}</div>
+                      <div style={{ fontSize: 10, color: C.gold, fontFamily: FONT_MONO, marginTop: 1, fontWeight: 700 }}>{e.start}-{e.end}</div>
                     </div>
                   ))
                 )}
-                {rows.length > 5 && (
-                  <div style={{ fontSize: 11, color: C.gold, textAlign: "center", fontWeight: 700 }}>+{rows.length - 5}</div>
+                {rows.length > 6 && (
+                  <div style={{ fontSize: 10, color: C.gold, textAlign: "center", fontWeight: 700 }}>+{rows.length - 6}</div>
                 )}
               </button>
             );
