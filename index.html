@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- BUILD: 2026-12-06T15:12:59+09:00 -->
+<!-- BUILD: 2026-12-06T15:27:26+09:00 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>トレぴ店舗管理システム</title>
@@ -45,8 +45,11 @@
   // ============================================================
   // BUILD_TIME — 新しい HTML をビルドするたび書き換わる
   // ============================================================
-  var BUILD_TIME = "2026-12-06T15:12:59+09:00";
+  var BUILD_TIME = "2026-12-06T15:27:26+09:00";
   window.__APP_BUILD_TIME = BUILD_TIME;
+
+  // 【セーフティ】排出済切替は毎起動 OFF から始める(お客様の前で開いた時に誤って ON のままにならないよう)
+  try { sessionStorage.removeItem("oripa:revealTaken"); } catch (e) {}
 
   // ============================================================
   // 自動アップデート: 新しい HTML が GitHub にあれば自動リロード
