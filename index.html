@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- BUILD: 2026-12-06T15:12:59+09:00 -->
+<!-- BUILD: 2026-12-06T15:43:39+09:00 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>トレぴ店舗管理システム</title>
@@ -45,8 +45,11 @@
   // ============================================================
   // BUILD_TIME — 新しい HTML をビルドするたび書き換わる
   // ============================================================
-  var BUILD_TIME = "2026-12-06T15:12:59+09:00";
+  var BUILD_TIME = "2026-12-06T15:43:39+09:00";
   window.__APP_BUILD_TIME = BUILD_TIME;
+
+  // 【セーフティ】排出済切替は毎起動 OFF から始める(お客様の前で開いた時に誤って ON のままにならないよう)
+  try { sessionStorage.removeItem("oripa:revealTaken"); } catch (e) {}
 
   // ============================================================
   // 自動アップデート: 新しい HTML が GitHub にあれば自動リロード
@@ -4405,6 +4408,10 @@ function ActiveCustomers({ oripaList, logsById, sessions, customers, staff = [],
     setShowSuggestions(false);
     setPaymentMode("post");
     setFormOpen(false);
+    // 追加完了後も切替をOFFに戻す(次のお客様から正常にOFFで始まる)
+    try { sessionStorage.setItem("oripa:revealTaken", "0"); } catch (e) {}
+    try { window.dispatchEvent(new CustomEvent("oripa:revealToggle", { detail: { on: false } })); } catch (e) {}
+    setRevealOn(false);
   };
 
   return (
@@ -4414,6 +4421,10 @@ function ActiveCustomers({ oripaList, logsById, sessions, customers, staff = [],
           onClick={() => {
             setIsForeign(false);
             setFormOpen(true);
+            // 新しいお客様追加のたびに ⋯ 切替はOFFから始める
+            try { sessionStorage.setItem("oripa:revealTaken", "0"); } catch (e) {}
+            try { window.dispatchEvent(new CustomEvent("oripa:revealToggle", { detail: { on: false } })); } catch (e) {}
+            setRevealOn(false);
           }}
           className="press flex items-center justify-center gap-2 rounded-xl py-3"
           style={{ background: C.gold, color: C.ink, fontWeight: 700 }}
@@ -4584,6 +4595,10 @@ function ActiveCustomers({ oripaList, logsById, sessions, customers, staff = [],
               onClick={() => {
                 setFormOpen(false);
                 setIsForeign(false);
+                // キャンセル時も切替をOFFに戻す
+                try { sessionStorage.setItem("oripa:revealTaken", "0"); } catch (e) {}
+                try { window.dispatchEvent(new CustomEvent("oripa:revealToggle", { detail: { on: false } })); } catch (e) {}
+                setRevealOn(false);
               }}
               className="press flex-1 py-2 rounded-lg"
               style={{ border: `1px solid ${C.line}`, color: C.paper, fontSize: 13 }}
@@ -5201,12 +5216,31 @@ function SessionCard({ session, oripa, fullLog, staff = [], onDraw, onWin, onHaz
                 <span style={{ fontFamily: FONT_MONO, fontSize: 13, fontWeight: 700 }}>{totals.recoveryRate != null ? `${totals.recoveryRate.toFixed(1)}%` : "—"}</span>
               </div>
             )}
-            {remainingSlots > 0 && (
-              <div className="flex justify-between items-center rounded-lg px-3 py-2" style={{ background: C.surfaceAlt, border: `1px dashed ${C.line}` }}>
-                <span style={{ fontSize: 11, color: C.muted }}>全納金額(残り{remainingSlots}口)</span>
-                <span style={{ fontFamily: FONT_MONO, fontSize: 14, fontWeight: 700, color: C.gold }}>{yen(zennoAmount)}</span>
-              </div>
-            )}
+            {remainingSlots > 0 && (() => {
+              // 全納金額 = お客様目線の収支(残り口を全部引いた場合)
+              // = (もらう: 当たり+ラストワン+保証) − (払う: 残り売上)
+              // プラスならお客様が得、マイナスならお客様が損
+              const remainingSales = zennoAmount; // 残り口数 × 単価
+              const remainingWinTotal = remainingWinTotalForSession; // 当たり+ラストワン
+              const remainingGuarantee = (oripa.minGuarantee && oripa.minGuarantee.enabled)
+                ? (Number(oripa.minGuarantee.amount) || 0) * box.remainingHazureCount
+                : 0;
+              const customerNet = (remainingWinTotal + remainingGuarantee) - remainingSales;
+              const zenColor = customerNet >= 0 ? C.mint : C.coral;
+              return (
+                <div className="rounded-lg px-3 py-2 flex flex-col gap-1.5" style={{ background: C.surfaceAlt, border: `1px dashed ${C.line}` }}>
+                  <div className="flex justify-between items-center">
+                    <span style={{ fontSize: 11, color: C.muted, fontWeight: 700 }}>全納金額(残り{remainingSlots}口)</span>
+                    <span style={{ fontFamily: FONT_MONO, fontSize: 16, fontWeight: 800, color: zenColor }}>
+                      {customerNet >= 0 ? "+" : "−"}{yen(Math.abs(customerNet))}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 10, color: C.muted, fontFamily: FONT_MONO, textAlign: "right" }}>
+                    当{yen(remainingWinTotal)} + 保{yen(remainingGuarantee)} − 売{yen(remainingSales)}
+                  </div>
+                </div>
+              );
+            })()}
             {isPre && (
               <PrepaidCalcPanel
                 oripa={oripa}
@@ -7641,6 +7675,13 @@ function OripaEditCard({ oripa, fullLog, expanded, onToggle, updateOripa, delete
           <div style={{ fontSize: 11, color: C.muted }}>
             {yen(oripa.price)} / 回 ・ {oripa.tiers.length}種のあたり{rate ? ` ・ ${rate}%` : ""}
           </div>
+          {Number(oripa.totalSlots) > 0 && (
+            <div style={{ fontSize: 11, marginTop: 3, display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap" }}>
+              <span style={{ color: C.muted }}>残り口数</span>
+              <span style={{ fontFamily: FONT_MONO, fontWeight: 800, fontSize: 14, color: C.gold }}>{box.remainingSlots}口</span>
+              <span style={{ color: C.muted, fontSize: 10 }}>/ {oripa.totalSlots}口中</span>
+            </div>
+          )}
           {oripa.createdAt && (
             <div style={{ fontSize: 10, color: C.muted, fontFamily: FONT_MONO, marginTop: 2 }}>
               作成 {(() => {
