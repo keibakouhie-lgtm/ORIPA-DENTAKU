@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- BUILD: 2026-12-04T19:26:15+09:00 -->
+<!-- BUILD: 2026-12-06T14:51:29+09:00 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>トレぴ店舗管理システム</title>
@@ -45,7 +45,7 @@
   // ============================================================
   // BUILD_TIME — 新しい HTML をビルドするたび書き換わる
   // ============================================================
-  var BUILD_TIME = "2026-12-04T19:26:15+09:00";
+  var BUILD_TIME = "2026-12-06T14:51:29+09:00";
   window.__APP_BUILD_TIME = BUILD_TIME;
 
   // ============================================================
@@ -4361,8 +4361,30 @@ function ActiveCustomers({ oripaList, logsById, sessions, customers, staff = [],
           .slice(0, 5)
       : [];
 
+  // 【スタッフ専用・隠しコード】お客様名入力欄に次のコードを入れて「追加」すると、
+  // 排出済あたりの表示切替(スタッフモード ⇄ お客様モード)が起きる。
+  // 画面には何も見えず、お客様には判らない。sessionStorage でブラウザのタブ単位に保持し、
+  // ページリロードでお客様モードに戻る。
+  const SECRET_REVEAL_CODE = "0000";
+  const toggleRevealMode = () => {
+    let current = false;
+    try { current = sessionStorage.getItem("oripa:revealTaken") === "1"; } catch (e) {}
+    const next = !current;
+    try { sessionStorage.setItem("oripa:revealTaken", next ? "1" : "0"); } catch (e) {}
+    // 開いている全 SessionCard に通知
+    try { window.dispatchEvent(new CustomEvent("oripa:revealToggle", { detail: { on: next } })); } catch (e) {}
+    try { if (navigator.vibrate) navigator.vibrate(30); } catch (e) {}
+  };
+
   const submit = () => {
-    if (!name.trim() || !oripaId) return;
+    const trimmed = (name || "").trim();
+    // 隠しコード検出: お客様名が特別なコードならセッション作成せず切替のみ
+    if (trimmed === SECRET_REVEAL_CODE) {
+      toggleRevealMode();
+      setName("");
+      return;
+    }
+    if (!trimmed || !oripaId) return;
     // 先払いでも開始時点は 0。支払い済み金額はセッション画面から追加する運用。
     startSession(name, oripaId, isForeign, true, staffId || null, paymentMode, 0);
     setName("");
@@ -4900,35 +4922,18 @@ function SessionCard({ session, oripa, fullLog, staff = [], onDraw, onWin, onHaz
   const [showStaffPicker, setShowStaffPicker] = useState(false);
   const [showStaffHistory, setShowStaffHistory] = useState(false);
   // 【スタッフ専用】排出済あたりの表示切替 (お客様には見えない)
-  // 「景品を記録」ボタンを1.5秒長押しで切替。sessionStorage で画面リロードまで保持。
+  // 切替はお客様名入力欄に隠しコード「0000」を入れて「追加」すると起きる(ActiveCustomers 側)。
+  // ここでは状態を sessionStorage から読み、全体イベントで同期するだけ。
   const [revealTaken, setRevealTaken] = useState(() => {
     try { return sessionStorage.getItem("oripa:revealTaken") === "1"; } catch (e) { return false; }
   });
-  const toggleRevealTaken = () => {
-    setRevealTaken((prev) => {
-      const next = !prev;
-      try { sessionStorage.setItem("oripa:revealTaken", next ? "1" : "0"); } catch (e) {}
-      return next;
-    });
-  };
-  // 長押し検知用タイマー
-  const longPressTimerRef = useRef(null);
-  const startLongPress = (e) => {
-    // タップとドラッグの判別用: 1.5秒で発火
-    if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
-    longPressTimerRef.current = setTimeout(() => {
-      toggleRevealTaken();
-      // 触覚フィードバック(対応端末)
-      try { if (navigator.vibrate) navigator.vibrate(50); } catch (ex) {}
-      longPressTimerRef.current = null;
-    }, 1500);
-  };
-  const cancelLongPress = () => {
-    if (longPressTimerRef.current) {
-      clearTimeout(longPressTimerRef.current);
-      longPressTimerRef.current = null;
-    }
-  };
+  useEffect(() => {
+    const handler = (ev) => {
+      setRevealTaken(!!(ev && ev.detail && ev.detail.on));
+    };
+    window.addEventListener("oripa:revealToggle", handler);
+    return () => window.removeEventListener("oripa:revealToggle", handler);
+  }, []);
   const staffAssignments = Array.isArray(session.staffAssignments) ? session.staffAssignments : [];
   const currentStaffName = staffAssignments.length > 0
     ? staffAssignments[staffAssignments.length - 1].staffName
@@ -5192,19 +5197,11 @@ function SessionCard({ session, oripa, fullLog, staff = [], onDraw, onWin, onHaz
                 ＋1口購入({yen(oripa.price)})
               </button>
               <button
-                onClick={(e) => { cancelLongPress(); setShowWinPicker((v) => !v); }}
-                onTouchStart={startLongPress}
-                onTouchEnd={cancelLongPress}
-                onTouchCancel={cancelLongPress}
-                onTouchMove={cancelLongPress}
-                onMouseDown={startLongPress}
-                onMouseUp={cancelLongPress}
-                onMouseLeave={cancelLongPress}
-                onContextMenu={(e) => e.preventDefault()}
+                onClick={() => setShowWinPicker((v) => !v)}
                 className="press rounded-lg py-2.5"
-                style={{ border: `1px solid ${revealTaken ? C.gold : C.line}`, color: C.gold, fontWeight: 700, fontSize: 13, background: revealTaken ? "rgba(232,185,75,0.08)" : "transparent" }}
+                style={{ border: `1px solid ${C.line}`, color: C.gold, fontWeight: 700, fontSize: 13 }}
               >
-                景品を記録{revealTaken && <span style={{ fontSize: 9, marginLeft: 4, opacity: 0.6 }}>●</span>}
+                景品を記録
               </button>
             </div>
             {prepaidLimitReached && (
@@ -8663,6 +8660,7 @@ function ConfirmedShiftView({ confirmedShifts }) {
   const today = todayKey();
   const [year, setYear] = useState(() => new Date().getFullYear());
   const [month, setMonth] = useState(() => new Date().getMonth()); // 0=1月
+  const [expandedDate, setExpandedDate] = useState(null); // 詳細展開中の日付
 
   // 全エントリを日付でマップ化(複数の periodStart を1つに統合)
   const byDate = useMemo(() => {
@@ -8772,15 +8770,17 @@ function ConfirmedShiftView({ confirmedShifts }) {
             const isSat = dow === 6;
             const isSun = dow === 0;
             const isToday = dateKey === today;
+            const isExpanded = expandedDate === dateKey;
             const rows = byDate[dateKey] || [];
             return (
-              <div
+              <button
                 key={dateKey}
-                className="rounded-lg p-2 flex flex-col gap-1.5"
+                onClick={() => setExpandedDate(isExpanded ? null : dateKey)}
+                className="press rounded-lg p-2 flex flex-col gap-1.5 text-left"
                 style={{
-                  background: isToday ? "rgba(232,185,75,0.14)" : C.surfaceAlt,
-                  border: isToday ? `2px solid ${C.gold}` : `1px solid ${C.line}`,
-                  minHeight: 150,
+                  background: isExpanded ? C.surfaceAlt2 : (isToday ? "rgba(232,185,75,0.14)" : C.surfaceAlt),
+                  border: `${isExpanded || isToday ? 2 : 1}px solid ${isExpanded ? C.gold : (isToday ? C.gold : C.line)}`,
+                  minHeight: 180,
                 }}
               >
                 <div style={{ fontSize: 20, fontWeight: 800, color: isSat ? "#4A90C2" : isSun ? C.coral : C.paper, textAlign: "center", lineHeight: 1, marginBottom: 2 }}>{dayNum}</div>
@@ -8789,19 +8789,83 @@ function ConfirmedShiftView({ confirmedShifts }) {
                 ) : (
                   rows.slice(0, 5).map((e, idx) => (
                     <div key={idx} style={{ background: C.surface, borderLeft: `3px solid ${C.gold}`, borderRadius: 5, padding: "4px 6px" }}>
-                      <div style={{ fontSize: 13, fontWeight: 700, lineHeight: 1.25, wordBreak: "break-all", overflow: "hidden", textOverflow: "ellipsis" }}>{e.staffName}</div>
-                      <div style={{ fontSize: 11, color: C.gold, fontFamily: FONT_MONO, marginTop: 2, fontWeight: 700 }}>{e.start}-{e.end}</div>
+                      <div style={{ fontSize: 14, fontWeight: 700, lineHeight: 1.2, wordBreak: "break-all", whiteSpace: "normal" }}>{e.staffName}</div>
+                      <div style={{ fontSize: 12, color: C.gold, fontFamily: FONT_MONO, marginTop: 2, fontWeight: 700 }}>{e.start}-{e.end}</div>
                     </div>
                   ))
                 )}
                 {rows.length > 5 && (
                   <div style={{ fontSize: 11, color: C.gold, textAlign: "center", fontWeight: 700 }}>+{rows.length - 5}</div>
                 )}
-              </div>
+              </button>
             );
           })}
         </div>
       </div>
+
+      {/* 展開された日の詳細 (タップで全スタッフを見やすく表示) */}
+      {expandedDate && (() => {
+        const [ey, em, ed] = expandedDate.split("-").map(Number);
+        const dt = new Date(ey, em - 1, ed);
+        const dowIdx = dt.getDay();
+        const rows = (byDate[expandedDate] || []).slice().sort((a, b) => (a.start || "").localeCompare(b.start || ""));
+        let totalHours = 0;
+        rows.forEach((e) => {
+          if (e.start && e.end) {
+            const [sh, sm] = e.start.split(":").map(Number);
+            const [eh, em2] = e.end.split(":").map(Number);
+            const h = (eh + em2 / 60) - (sh + sm / 60);
+            if (h > 0) totalHours += h;
+          }
+        });
+        return (
+          <div className="rounded-xl p-3 flex flex-col gap-2" style={{ background: C.surface, border: `2px solid ${C.gold}` }}>
+            <div className="flex items-center justify-between">
+              <div>
+                <span style={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 18, color: dowIdx === 0 ? C.coral : dowIdx === 6 ? "#4A90C2" : C.paper }}>
+                  {em}/{ed}({dowLabels[dowIdx]})
+                </span>
+                <span style={{ fontSize: 11, color: C.muted, marginLeft: 8 }}>
+                  {rows.length}名 / 延べ {totalHours.toFixed(1)}時間
+                </span>
+              </div>
+              <button onClick={() => setExpandedDate(null)} className="press rounded-md px-3 py-1" style={{ border: `1px solid ${C.line}`, color: C.muted, fontSize: 11, fontWeight: 700 }}>閉じる</button>
+            </div>
+            {rows.length === 0 ? (
+              <div style={{ fontSize: 13, color: C.muted, textAlign: "center", padding: "16px 0" }}>この日の確定シフトはありません</div>
+            ) : (
+              <div className="flex flex-col gap-2">
+                {rows.map((e, idx) => {
+                  let hours = 0;
+                  if (e.start && e.end) {
+                    const [sh, sm] = e.start.split(":").map(Number);
+                    const [eh, em2] = e.end.split(":").map(Number);
+                    hours = Math.max(0, (eh + em2 / 60) - (sh + sm / 60));
+                  }
+                  return (
+                    <div key={idx} className="rounded-lg p-3 flex items-center justify-between gap-2" style={{ background: C.surfaceAlt, borderLeft: `4px solid ${C.gold}` }}>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: 16, fontWeight: 700, lineHeight: 1.2, wordBreak: "break-all" }}>{e.staffName}</div>
+                        {e.note && <div style={{ fontSize: 11, color: C.muted, marginTop: 4 }}>📝 {e.note}</div>}
+                      </div>
+                      <div style={{ textAlign: "right" }}>
+                        <div style={{ fontSize: 15, color: C.gold, fontFamily: FONT_MONO, fontWeight: 800 }}>
+                          {e.start} - {e.end}
+                        </div>
+                        {hours > 0 && (
+                          <div style={{ fontSize: 10, color: C.muted, fontFamily: FONT_MONO, marginTop: 2 }}>
+                            {hours.toFixed(1)}h
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* スタッフ別・月合計 */}
       {monthStaffStats.length > 0 && (
@@ -9078,7 +9142,7 @@ function ShiftRequestList({ shiftRequests, deleteShiftRequest, publishConfirmedS
                 style={{
                   background: isExpanded ? C.surfaceAlt2 : (isToday ? "rgba(232,185,75,0.14)" : C.surfaceAlt),
                   border: `${isExpanded || isToday ? 2 : 1}px solid ${isExpanded ? C.gold : (isToday ? C.gold : C.line)}`,
-                  minHeight: 100,
+                  minHeight: 130,
                 }}
               >
                 <div style={{ fontSize: 14, fontWeight: 700, color: isSat ? "#4A90C2" : isSun ? C.coral : C.paper, textAlign: "center", lineHeight: 1 }}>{dayNum}</div>
@@ -9086,9 +9150,9 @@ function ShiftRequestList({ shiftRequests, deleteShiftRequest, publishConfirmedS
                   <div style={{ fontSize: 10, color: C.muted, textAlign: "center", marginTop: "auto", marginBottom: "auto" }}>—</div>
                 ) : (
                   rows.slice(0, 3).map((e, idx) => (
-                    <div key={idx} style={{ background: C.surface, borderLeft: `3px solid ${C.gold}`, borderRadius: 4, padding: "2px 4px" }}>
-                      <div style={{ fontSize: 10, fontWeight: 700, lineHeight: 1.2, wordBreak: "break-all", overflow: "hidden", textOverflow: "ellipsis" }}>{e.staffName}</div>
-                      <div style={{ fontSize: 9, color: C.gold, fontFamily: FONT_MONO, marginTop: 1 }}>{e.start}-{e.end}</div>
+                    <div key={idx} style={{ background: C.surface, borderLeft: `3px solid ${C.gold}`, borderRadius: 4, padding: "3px 5px" }}>
+                      <div style={{ fontSize: 12, fontWeight: 700, lineHeight: 1.2, wordBreak: "break-all", whiteSpace: "normal" }}>{e.staffName}</div>
+                      <div style={{ fontSize: 11, color: C.gold, fontFamily: FONT_MONO, marginTop: 2, fontWeight: 700 }}>{e.start}-{e.end}</div>
                     </div>
                   ))
                 )}
