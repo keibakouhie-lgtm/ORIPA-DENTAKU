@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- BUILD: 2026-12-06T20:48:59+09:00 -->
+<!-- BUILD: 2026-12-07T00:04:16+09:00 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>トレぴ店舗管理システム</title>
@@ -45,7 +45,7 @@
   // ============================================================
   // BUILD_TIME — 新しい HTML をビルドするたび書き換わる
   // ============================================================
-  var BUILD_TIME = "2026-12-06T20:48:59+09:00";
+  var BUILD_TIME = "2026-12-07T00:04:16+09:00";
   window.__APP_BUILD_TIME = BUILD_TIME;
 
   // 【セーフティ】排出済切替は毎起動 OFF から始める(お客様の前で開いた時に誤って ON のままにならないよう)
@@ -4444,19 +4444,21 @@ function ActiveCustomers({ oripaList, logsById, sessions, customers, staff = [],
                   setShowSuggestions(true);
                 }}
                 onFocus={() => setShowSuggestions(true)}
-                style={{ ...inputStyle, fontFamily: FONT_BODY, paddingRight: 32 }}
+                style={{ ...inputStyle, fontFamily: FONT_BODY }}
                 placeholder="例: 田中さん"
                 autoFocus
                 autoComplete="off"
               />
-              {/* 【スタッフ専用・隠しコマンド】入力欄の右端の「⋯」を3回タップで、
-                  排出済あたりの表示を切替。切替時は金色点灯で現在モードが分かる。 */}
+              {/* 隠しコマンドは「景品を記録」ボタン横に移動したため、ここは削除。
+                  旧実装のコードは互換のため残置するが非表示にする。 */}
               <button
                 type="button"
                 onClick={handleSecretTap}
                 aria-label="more"
                 tabIndex={-1}
+                hidden
                 style={{
+                  display: "none",
                   position: "absolute",
                   right: 6,
                   top: "50%",
@@ -4467,11 +4469,6 @@ function ActiveCustomers({ oripaList, logsById, sessions, customers, staff = [],
                   border: revealOn ? `1.5px solid ${C.gold}` : "none",
                   borderRadius: revealOn ? "50%" : 0,
                   background: revealOn ? "rgba(232,185,75,0.18)" : "transparent",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  cursor: "pointer",
-                  outline: "none",
                   color: revealOn ? C.gold : C.muted,
                   fontSize: 22,
                   fontWeight: 700,
@@ -5305,42 +5302,38 @@ function SessionCard({ session, oripa, fullLog, staff = [], onDraw, onWin, onHaz
                 <button
                   onClick={() => setShowWinPicker((v) => !v)}
                   className="press rounded-lg py-2.5"
-                  style={{ border: `1px solid ${revealTaken ? C.gold : C.line}`, color: C.gold, fontWeight: 700, fontSize: 13, width: "100%", paddingRight: 32, background: revealTaken ? "rgba(232,185,75,0.08)" : "transparent" }}
+                  style={{ border: `1px solid ${C.line}`, color: C.gold, fontWeight: 700, fontSize: 13, width: "100%" }}
                 >
                   景品を記録
                 </button>
-                {/* 【スタッフ専用・隠しコマンド】景品を記録ボタンの右端の「⋯」を3回タップで排出済切替 */}
+                {/* 【スタッフ専用・隠しコマンド】ボタン右上の見えない領域を3回タップで排出済切替。
+                    OFF時: 完全に透明 (スタッフだけが位置を知っている)
+                    ON時: 小さな金色のドット (解除可能にするため最小限表示) */}
                 <button
                   type="button"
                   onClick={(e) => { e.stopPropagation(); handleCardSecretTap(); }}
-                  aria-label="more"
+                  aria-label=""
                   tabIndex={-1}
                   style={{
                     position: "absolute",
-                    right: 2,
-                    top: "50%",
-                    transform: "translateY(-50%)",
-                    width: 28,
-                    height: 28,
+                    right: 4,
+                    top: 4,
+                    width: 22,
+                    height: 22,
                     padding: 0,
-                    border: revealTaken ? `1.5px solid ${C.gold}` : "none",
-                    borderRadius: revealTaken ? "50%" : 0,
-                    background: revealTaken ? "rgba(232,185,75,0.18)" : "transparent",
+                    border: "none",
+                    background: "transparent",
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
-                    cursor: "pointer",
+                    cursor: "default",
                     outline: "none",
-                    color: revealTaken ? C.gold : C.muted,
-                    fontSize: 18,
-                    fontWeight: 700,
-                    lineHeight: 1,
-                    letterSpacing: 2,
-                    opacity: revealTaken ? 1 : 0.7,
-                    boxShadow: revealTaken ? `0 0 8px rgba(232,185,75,0.5)` : "none",
-                    transition: "all 0.2s ease",
+                    opacity: revealTaken ? 1 : 0,
+                    transition: "opacity 0.15s ease",
                   }}
-                >⋯</button>
+                >
+                  <span style={{ display: "inline-block", width: 7, height: 7, borderRadius: "50%", background: revealTaken ? C.gold : "transparent", boxShadow: revealTaken ? `0 0 6px rgba(232,185,75,0.8)` : "none" }} />
+                </button>
               </div>
             </div>
             {prepaidLimitReached && (
