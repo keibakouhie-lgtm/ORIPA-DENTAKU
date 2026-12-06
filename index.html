@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- BUILD: 2026-12-06T12:29:58+09:00 -->
+<!-- BUILD: 2026-12-06T14:51:29+09:00 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>トレぴ店舗管理システム</title>
@@ -45,7 +45,7 @@
   // ============================================================
   // BUILD_TIME — 新しい HTML をビルドするたび書き換わる
   // ============================================================
-  var BUILD_TIME = "2026-12-06T12:29:58+09:00";
+  var BUILD_TIME = "2026-12-06T14:51:29+09:00";
   window.__APP_BUILD_TIME = BUILD_TIME;
 
   // ============================================================
@@ -4361,8 +4361,30 @@ function ActiveCustomers({ oripaList, logsById, sessions, customers, staff = [],
           .slice(0, 5)
       : [];
 
+  // 【スタッフ専用・隠しコード】お客様名入力欄に次のコードを入れて「追加」すると、
+  // 排出済あたりの表示切替(スタッフモード ⇄ お客様モード)が起きる。
+  // 画面には何も見えず、お客様には判らない。sessionStorage でブラウザのタブ単位に保持し、
+  // ページリロードでお客様モードに戻る。
+  const SECRET_REVEAL_CODE = "0000";
+  const toggleRevealMode = () => {
+    let current = false;
+    try { current = sessionStorage.getItem("oripa:revealTaken") === "1"; } catch (e) {}
+    const next = !current;
+    try { sessionStorage.setItem("oripa:revealTaken", next ? "1" : "0"); } catch (e) {}
+    // 開いている全 SessionCard に通知
+    try { window.dispatchEvent(new CustomEvent("oripa:revealToggle", { detail: { on: next } })); } catch (e) {}
+    try { if (navigator.vibrate) navigator.vibrate(30); } catch (e) {}
+  };
+
   const submit = () => {
-    if (!name.trim() || !oripaId) return;
+    const trimmed = (name || "").trim();
+    // 隠しコード検出: お客様名が特別なコードならセッション作成せず切替のみ
+    if (trimmed === SECRET_REVEAL_CODE) {
+      toggleRevealMode();
+      setName("");
+      return;
+    }
+    if (!trimmed || !oripaId) return;
     // 先払いでも開始時点は 0。支払い済み金額はセッション画面から追加する運用。
     startSession(name, oripaId, isForeign, true, staffId || null, paymentMode, 0);
     setName("");
@@ -4900,35 +4922,18 @@ function SessionCard({ session, oripa, fullLog, staff = [], onDraw, onWin, onHaz
   const [showStaffPicker, setShowStaffPicker] = useState(false);
   const [showStaffHistory, setShowStaffHistory] = useState(false);
   // 【スタッフ専用】排出済あたりの表示切替 (お客様には見えない)
-  // 「景品を記録」ボタンを1.5秒長押しで切替。sessionStorage で画面リロードまで保持。
+  // 切替はお客様名入力欄に隠しコード「0000」を入れて「追加」すると起きる(ActiveCustomers 側)。
+  // ここでは状態を sessionStorage から読み、全体イベントで同期するだけ。
   const [revealTaken, setRevealTaken] = useState(() => {
     try { return sessionStorage.getItem("oripa:revealTaken") === "1"; } catch (e) { return false; }
   });
-  const toggleRevealTaken = () => {
-    setRevealTaken((prev) => {
-      const next = !prev;
-      try { sessionStorage.setItem("oripa:revealTaken", next ? "1" : "0"); } catch (e) {}
-      return next;
-    });
-  };
-  // 長押し検知用タイマー
-  const longPressTimerRef = useRef(null);
-  const startLongPress = (e) => {
-    // タップとドラッグの判別用: 1.5秒で発火
-    if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
-    longPressTimerRef.current = setTimeout(() => {
-      toggleRevealTaken();
-      // 触覚フィードバック(対応端末)
-      try { if (navigator.vibrate) navigator.vibrate(50); } catch (ex) {}
-      longPressTimerRef.current = null;
-    }, 1500);
-  };
-  const cancelLongPress = () => {
-    if (longPressTimerRef.current) {
-      clearTimeout(longPressTimerRef.current);
-      longPressTimerRef.current = null;
-    }
-  };
+  useEffect(() => {
+    const handler = (ev) => {
+      setRevealTaken(!!(ev && ev.detail && ev.detail.on));
+    };
+    window.addEventListener("oripa:revealToggle", handler);
+    return () => window.removeEventListener("oripa:revealToggle", handler);
+  }, []);
   const staffAssignments = Array.isArray(session.staffAssignments) ? session.staffAssignments : [];
   const currentStaffName = staffAssignments.length > 0
     ? staffAssignments[staffAssignments.length - 1].staffName
@@ -5192,19 +5197,11 @@ function SessionCard({ session, oripa, fullLog, staff = [], onDraw, onWin, onHaz
                 ＋1口購入({yen(oripa.price)})
               </button>
               <button
-                onClick={(e) => { cancelLongPress(); setShowWinPicker((v) => !v); }}
-                onTouchStart={startLongPress}
-                onTouchEnd={cancelLongPress}
-                onTouchCancel={cancelLongPress}
-                onTouchMove={cancelLongPress}
-                onMouseDown={startLongPress}
-                onMouseUp={cancelLongPress}
-                onMouseLeave={cancelLongPress}
-                onContextMenu={(e) => e.preventDefault()}
+                onClick={() => setShowWinPicker((v) => !v)}
                 className="press rounded-lg py-2.5"
-                style={{ border: `1px solid ${revealTaken ? C.gold : C.line}`, color: C.gold, fontWeight: 700, fontSize: 13, background: revealTaken ? "rgba(232,185,75,0.08)" : "transparent" }}
+                style={{ border: `1px solid ${C.line}`, color: C.gold, fontWeight: 700, fontSize: 13 }}
               >
-                景品を記録{revealTaken && <span style={{ fontSize: 9, marginLeft: 4, opacity: 0.6 }}>●</span>}
+                景品を記録
               </button>
             </div>
             {prepaidLimitReached && (
