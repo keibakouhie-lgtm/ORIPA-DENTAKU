@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- BUILD: 2026-12-06T15:06:06+09:00 -->
+<!-- BUILD: 2026-12-06T15:12:59+09:00 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>トレぴ店舗管理システム</title>
@@ -45,7 +45,7 @@
   // ============================================================
   // BUILD_TIME — 新しい HTML をビルドするたび書き換わる
   // ============================================================
-  var BUILD_TIME = "2026-12-06T15:06:06+09:00";
+  var BUILD_TIME = "2026-12-06T15:12:59+09:00";
   window.__APP_BUILD_TIME = BUILD_TIME;
 
   // ============================================================
@@ -4362,9 +4362,16 @@ function ActiveCustomers({ oripaList, logsById, sessions, customers, staff = [],
       : [];
 
   // 【スタッフ専用】排出済あたりの表示切替
-  // お客様名の入力欄の横にある小さなドットを「3回連続タップ」で切替。
-  // 見た目はUIの装飾なので、お客様には判らない。sessionStorage でブラウザのタブ単位に保持し、
-  // ページリロードでお客様モードに戻る。
+  // お客様名の入力欄の横にある「⋯」ボタンを「3回連続タップ」で切替。
+  // sessionStorage でブラウザのタブ単位に保持、ページリロードでお客様モードに戻る。
+  const [revealOn, setRevealOn] = useState(() => {
+    try { return sessionStorage.getItem("oripa:revealTaken") === "1"; } catch (e) { return false; }
+  });
+  useEffect(() => {
+    const handler = (ev) => setRevealOn(!!(ev && ev.detail && ev.detail.on));
+    window.addEventListener("oripa:revealToggle", handler);
+    return () => window.removeEventListener("oripa:revealToggle", handler);
+  }, []);
   const toggleRevealMode = () => {
     let current = false;
     try { current = sessionStorage.getItem("oripa:revealTaken") === "1"; } catch (e) {}
@@ -4372,6 +4379,7 @@ function ActiveCustomers({ oripaList, logsById, sessions, customers, staff = [],
     try { sessionStorage.setItem("oripa:revealTaken", next ? "1" : "0"); } catch (e) {}
     try { window.dispatchEvent(new CustomEvent("oripa:revealToggle", { detail: { on: next } })); } catch (e) {}
     try { if (navigator.vibrate) navigator.vibrate(30); } catch (e) {}
+    setRevealOn(next);
   };
   // 隠しドットの連続タップ検知 (1秒以内に3回)
   const secretTapCountRef = useRef(0);
@@ -4431,7 +4439,7 @@ function ActiveCustomers({ oripaList, logsById, sessions, customers, staff = [],
                 autoComplete="off"
               />
               {/* 【スタッフ専用・隠しコマンド】入力欄の右端の「⋯」を3回タップで、
-                  排出済あたりの表示を切替。普通の「もっと」メニューに見える。 */}
+                  排出済あたりの表示を切替。切替時は金色点灯で現在モードが分かる。 */}
               <button
                 type="button"
                 onClick={handleSecretTap}
@@ -4445,19 +4453,22 @@ function ActiveCustomers({ oripaList, logsById, sessions, customers, staff = [],
                   width: 32,
                   height: 32,
                   padding: 0,
-                  border: "none",
-                  background: "transparent",
+                  border: revealOn ? `1.5px solid ${C.gold}` : "none",
+                  borderRadius: revealOn ? "50%" : 0,
+                  background: revealOn ? "rgba(232,185,75,0.18)" : "transparent",
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "center",
                   cursor: "pointer",
                   outline: "none",
-                  color: C.muted,
+                  color: revealOn ? C.gold : C.muted,
                   fontSize: 22,
                   fontWeight: 700,
                   lineHeight: 1,
                   letterSpacing: 2,
-                  opacity: 0.7,
+                  opacity: revealOn ? 1 : 0.7,
+                  boxShadow: revealOn ? `0 0 8px rgba(232,185,75,0.5)` : "none",
+                  transition: "all 0.2s ease",
                 }}
               >⋯</button>
             </div>
