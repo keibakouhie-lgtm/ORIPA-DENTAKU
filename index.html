@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- BUILD: 2026-12-07T00:38:02+09:00 -->
+<!-- BUILD: 2026-12-07T00:42:22+09:00 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>トレぴ店舗管理システム</title>
@@ -45,7 +45,7 @@
   // ============================================================
   // BUILD_TIME — 新しい HTML をビルドするたび書き換わる
   // ============================================================
-  var BUILD_TIME = "2026-12-07T00:38:02+09:00";
+  var BUILD_TIME = "2026-12-07T00:42:22+09:00";
   window.__APP_BUILD_TIME = BUILD_TIME;
 
   // 【セーフティ】排出済切替は毎起動 OFF から始める(お客様の前で開いた時に誤って ON のままにならないよう)
@@ -9051,14 +9051,37 @@ function ConfirmedShiftView({ confirmedShifts }) {
       return { name, total, night, days, rest: dates.length - days };
     });
     const html = `
-      <h1>確定シフト ${year}年${month + 1}月 ${halfLabel}</h1>
-      <div class="meta">出力日: ${new Date().toLocaleString("ja-JP")}</div>
-      ${staffOrder.length === 0 ? '<div style="padding:20px;color:#888">この期間のシフトはありません</div>' : `
-      <table>
+      <style>
+        /* 確定シフト専用スタイル(可読性重視) */
+        h1.shift { font-size: 26px; margin: 4px 0 12px; }
+        .shift-period { font-size: 14px; color: #555; margin-bottom: 16px; }
+        table.shift-grid { border-collapse: collapse; width: 100%; font-size: 14px; }
+        table.shift-grid th { background: #22262f; color: #fff; padding: 10px 6px; border: 1px solid #444; font-weight: 700; text-align: center; font-size: 14px; }
+        table.shift-grid td { border: 1px solid #ccc; padding: 10px 6px; vertical-align: middle; }
+        table.shift-grid td.date { text-align: center; font-weight: 800; font-size: 18px; font-family: 'JetBrains Mono', monospace; }
+        table.shift-grid td.dow { text-align: center; font-weight: 700; font-size: 14px; }
+        table.shift-grid td.slot { text-align: center; font-family: 'JetBrains Mono', monospace; font-size: 14px; font-weight: 700; color: #a37800; min-width: 80px; }
+        table.shift-grid tr.sat { background: #f0f7fc; }
+        table.shift-grid tr.sun { background: #fbf0f0; }
+        table.shift-grid tr.today { background: #fffaea; }
+        table.shift-totals { border-collapse: collapse; width: 100%; font-size: 14px; margin-top: 8px; }
+        table.shift-totals th { background: #22262f; color: #fff; padding: 10px 8px; border: 1px solid #444; font-weight: 700; }
+        table.shift-totals td { border: 1px solid #ccc; padding: 10px 8px; }
+        table.shift-totals td.num { font-family: 'JetBrains Mono', monospace; text-align: right; font-size: 14px; }
+        h2.shift { font-size: 18px; margin: 28px 0 10px; border-bottom: 2px solid #444; padding-bottom: 6px; }
+        @media print {
+          body { margin: 10mm; }
+          table.shift-grid td { padding: 6px 4px; }
+        }
+      </style>
+      <h1 class="shift">確定シフト</h1>
+      <div class="shift-period"><b style="font-size:16px">${year}年 ${month + 1}月 ${halfLabel}</b> / 出力: ${new Date().toLocaleString("ja-JP")}</div>
+      ${staffOrder.length === 0 ? '<div style="padding:40px;color:#888;text-align:center;font-size:16px">この期間のシフトはありません</div>' : `
+      <table class="shift-grid">
         <thead>
           <tr>
-            <th style="width:50px">日</th>
-            <th style="width:30px">曜</th>
+            <th style="width:60px">日</th>
+            <th style="width:40px">曜</th>
             ${staffOrder.map((n) => `<th>${esc2(n)}</th>`).join("")}
           </tr>
         </thead>
@@ -9066,32 +9089,34 @@ function ConfirmedShiftView({ confirmedShifts }) {
           ${dates.map((dk) => {
             const [y, m, d] = dk.split("-").map(Number);
             const dow = new Date(y, m - 1, d).getDay();
-            const dowColor = dow === 0 ? "color:#c0392b" : dow === 6 ? "color:#2874a6" : "";
-            return `<tr><td class="num" style="${dowColor}"><b>${d}</b></td><td style="text-align:center;${dowColor}">${dowLabelsJP[dow]}</td>${staffOrder.map((n) => {
+            const todayKey2 = todayKey();
+            const rowClass = dk === todayKey2 ? "today" : (dow === 0 ? "sun" : dow === 6 ? "sat" : "");
+            const dateColor = dow === 0 ? "color:#c0392b" : dow === 6 ? "color:#2874a6" : "";
+            return `<tr class="${rowClass}"><td class="date" style="${dateColor}">${d}</td><td class="dow" style="${dateColor}">${dowLabelsJP[dow]}</td>${staffOrder.map((n) => {
               const c = cellFor(dk, n);
-              return `<td style="text-align:center;font-family:JetBrains Mono,monospace;font-size:11px">${c}</td>`;
+              return `<td class="slot">${c || "<span style=\"color:#bbb\">−</span>"}</td>`;
             }).join("")}</tr>`;
           }).join("")}
         </tbody>
       </table>
-      <h2>スタッフ別・${halfLabel} 合計</h2>
-      <table>
+      <h2 class="shift">スタッフ別・${halfLabel} 合計</h2>
+      <table class="shift-totals">
         <thead>
           <tr>
-            <th>名前</th>
-            <th class="num">勤務時間</th>
-            <th class="num">深夜勤務時間</th>
-            <th class="num">総勤務時間</th>
-            <th class="num">出勤日</th>
-            <th class="num">休日</th>
+            <th style="text-align:left">名前</th>
+            <th>勤務時間</th>
+            <th>深夜勤務</th>
+            <th>総勤務時間</th>
+            <th>出勤日</th>
+            <th>休日</th>
           </tr>
         </thead>
         <tbody>
           ${staffTotals.map((s) => `<tr>
-            <td><b>${esc2(s.name)}</b></td>
+            <td style="font-size:16px;font-weight:800">${esc2(s.name)}</td>
             <td class="num">${(s.total - s.night).toFixed(1)} 時間</td>
-            <td class="num">${s.night.toFixed(1)} 時間</td>
-            <td class="num" style="color:#1e6f3e;font-weight:700">${s.total.toFixed(1)} 時間</td>
+            <td class="num" style="${s.night > 0 ? 'color:#a37800;font-weight:700' : 'color:#999'}">${s.night.toFixed(1)} 時間</td>
+            <td class="num" style="color:#1e6f3e;font-weight:800;font-size:16px">${s.total.toFixed(1)} 時間</td>
             <td class="num">${s.days} 日</td>
             <td class="num">${s.rest} 日</td>
           </tr>`).join("")}
