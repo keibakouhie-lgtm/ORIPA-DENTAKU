@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- BUILD: 2026-12-07T00:25:26+09:00 -->
+<!-- BUILD: 2026-12-07T00:29:33+09:00 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>トレぴ店舗管理システム</title>
@@ -45,7 +45,7 @@
   // ============================================================
   // BUILD_TIME — 新しい HTML をビルドするたび書き換わる
   // ============================================================
-  var BUILD_TIME = "2026-12-07T00:25:26+09:00";
+  var BUILD_TIME = "2026-12-07T00:29:33+09:00";
   window.__APP_BUILD_TIME = BUILD_TIME;
 
   // 【セーフティ】排出済切替は毎起動 OFF から始める(お客様の前で開いた時に誤って ON のままにならないよう)
@@ -7980,31 +7980,21 @@ function OripaEditCard({ oripa, fullLog, expanded, onToggle, updateOripa, delete
                   if (/[",\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
                   return s;
                 };
-                const headers = ["No", "景品名", "金額", "外国人価格", "ランク", "排出状況", "排出日時", "持ち帰り/投げ"];
+                const headers = ["No", "景品名", "金額"];
                 const sorted = [...oripa.tiers].sort((a, b) => (Number(b.amount) || 0) - (Number(a.amount) || 0));
                 const lines = [headers.join(",")];
                 sorted.forEach((t, idx) => {
-                  const win = winByTierId[t.id];
                   const amount = Number(t.amount) || 0;
-                  const foreign = foreignPriceOf(oripa, t);
-                  const takeHomeLabel = win ? (win.takeHome ? "🏠持ち帰り" : "💴投げ") : "";
                   lines.push([
                     idx + 1,
                     t.name || "",
                     amount,
-                    foreign,
-                    t.rank || "",
-                    win ? "排出済" : "未排出",
-                    win ? new Date(win.ts).toLocaleString("ja-JP") : "",
-                    takeHomeLabel,
                   ].map(esc).join(","));
                 });
                 // 合計行
                 const totalAmount = sorted.reduce((a, t) => a + (Number(t.amount) || 0), 0);
-                const consumedAmount = sorted.filter((t) => winByTierId[t.id]).reduce((a, t) => a + (Number(t.amount) || 0), 0);
-                const remainingAmount = totalAmount - consumedAmount;
                 lines.push("");
-                lines.push(["", "合計", totalAmount, "", "", `排出済 ${consumedCount}/${oripa.tiers.length}種`, `排出済額 ${consumedAmount}`, `残り額 ${remainingAmount}`].map(esc).join(","));
+                lines.push(["", "合計", totalAmount].map(esc).join(","));
 
                 const csv = "﻿" + lines.join("\n");
                 const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
