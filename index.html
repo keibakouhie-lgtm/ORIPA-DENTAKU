@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- BUILD: 2026-12-07T00:54:28+09:00 -->
+<!-- BUILD: 2026-12-07T01:05:30+09:00 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>トレぴ店舗管理システム</title>
@@ -45,7 +45,7 @@
   // ============================================================
   // BUILD_TIME — 新しい HTML をビルドするたび書き換わる
   // ============================================================
-  var BUILD_TIME = "2026-12-07T00:54:28+09:00";
+  var BUILD_TIME = "2026-12-07T01:05:30+09:00";
   window.__APP_BUILD_TIME = BUILD_TIME;
 
   // 【セーフティ】排出済切替は毎起動 OFF から始める(お客様の前で開いた時に誤って ON のままにならないよう)
@@ -9122,13 +9122,11 @@ function ConfirmedShiftView({ confirmedShifts }) {
       <div className="rounded-lg p-2.5 flex flex-col gap-1.5" style={{ background: C.surfaceAlt, border: `1px solid ${C.line}` }}>
         <div style={{ fontSize: 11, color: C.muted, fontWeight: 700, textAlign: "center" }}>📅 シフトカレンダー出力</div>
         <div className="grid grid-cols-2 gap-1.5">
-          <button onClick={() => exportShiftPDF("first")} className="press rounded-md py-1.5" style={{ background: C.gold, color: C.ink, fontSize: 11, fontWeight: 700, border: "none" }}>📅 前半を表示</button>
-          <button onClick={() => exportShiftPDF("second")} className="press rounded-md py-1.5" style={{ background: C.gold, color: C.ink, fontSize: 11, fontWeight: 700, border: "none" }}>📅 後半を表示</button>
-          <button onClick={() => exportShiftCSV("first")} className="press rounded-md py-1.5" style={{ background: C.mint, color: C.ink, fontSize: 11, fontWeight: 700, border: "none" }}>前半 CSV</button>
-          <button onClick={() => exportShiftCSV("second")} className="press rounded-md py-1.5" style={{ background: C.mint, color: C.ink, fontSize: 11, fontWeight: 700, border: "none" }}>後半 CSV</button>
+          <button onClick={() => exportShiftPDF("first")} className="press rounded-md py-2" style={{ background: C.gold, color: C.ink, fontSize: 12, fontWeight: 700, border: "none" }}>📅 前半シフト表示</button>
+          <button onClick={() => exportShiftPDF("second")} className="press rounded-md py-2" style={{ background: C.gold, color: C.ink, fontSize: 12, fontWeight: 700, border: "none" }}>📅 後半シフト表示</button>
         </div>
         <div style={{ fontSize: 10, color: C.muted, textAlign: "center", marginTop: 2 }}>
-          ※ 表示後、🖼 画像保存 または 🖨 印刷 ボタンでダウンロード
+          ※ 表示後、📷 画像保存 ボタンでダウンロード
         </div>
       </div>
 
@@ -9325,8 +9323,7 @@ function ConfirmedShiftView({ confirmedShifts }) {
             <div className="flex items-center justify-between" style={{ background: C.gold, padding: "8px 12px", borderRadius: 8, marginBottom: 12, color: C.ink, position: "sticky", top: 0, zIndex: 2 }}>
               <span style={{ fontWeight: 800, fontSize: 14 }}>📅 {year}年{month + 1}月 {halfLabel}</span>
               <div className="flex gap-2">
-                <button onClick={savePNG} className="press rounded-md px-3 py-1.5" style={{ background: C.ink, color: C.gold, fontSize: 12, fontWeight: 700, border: "none" }}>📷 画像保存</button>
-                <button onClick={printShift} className="press rounded-md px-3 py-1.5" style={{ background: "#333", color: "#fff", fontSize: 12, fontWeight: 700, border: "none" }}>🖨 印刷</button>
+                <button onClick={savePNG} className="press rounded-md px-3 py-1.5" style={{ background: C.ink, color: C.gold, fontSize: 13, fontWeight: 800, border: "none" }}>📷 画像保存</button>
                 <button onClick={() => setExportHalf(null)} className="press rounded-md px-3 py-1.5" style={{ background: "transparent", color: C.ink, fontSize: 12, fontWeight: 700, border: `1px solid ${C.ink}` }}>✕ 閉じる</button>
               </div>
             </div>
