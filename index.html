@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- BUILD: 2026-12-06T18:34:02+09:00 -->
+<!-- BUILD: 2026-12-07T00:29:33+09:00 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>トレぴ店舗管理システム</title>
@@ -45,7 +45,7 @@
   // ============================================================
   // BUILD_TIME — 新しい HTML をビルドするたび書き換わる
   // ============================================================
-  var BUILD_TIME = "2026-12-06T18:34:02+09:00";
+  var BUILD_TIME = "2026-12-07T00:29:33+09:00";
   window.__APP_BUILD_TIME = BUILD_TIME;
 
   // 【セーフティ】排出済切替は毎起動 OFF から始める(お客様の前で開いた時に誤って ON のままにならないよう)
@@ -4444,19 +4444,21 @@ function ActiveCustomers({ oripaList, logsById, sessions, customers, staff = [],
                   setShowSuggestions(true);
                 }}
                 onFocus={() => setShowSuggestions(true)}
-                style={{ ...inputStyle, fontFamily: FONT_BODY, paddingRight: 32 }}
+                style={{ ...inputStyle, fontFamily: FONT_BODY }}
                 placeholder="例: 田中さん"
                 autoFocus
                 autoComplete="off"
               />
-              {/* 【スタッフ専用・隠しコマンド】入力欄の右端の「⋯」を3回タップで、
-                  排出済あたりの表示を切替。切替時は金色点灯で現在モードが分かる。 */}
+              {/* 隠しコマンドは「景品を記録」ボタン横に移動したため、ここは削除。
+                  旧実装のコードは互換のため残置するが非表示にする。 */}
               <button
                 type="button"
                 onClick={handleSecretTap}
                 aria-label="more"
                 tabIndex={-1}
+                hidden
                 style={{
+                  display: "none",
                   position: "absolute",
                   right: 6,
                   top: "50%",
@@ -4467,11 +4469,6 @@ function ActiveCustomers({ oripaList, logsById, sessions, customers, staff = [],
                   border: revealOn ? `1.5px solid ${C.gold}` : "none",
                   borderRadius: revealOn ? "50%" : 0,
                   background: revealOn ? "rgba(232,185,75,0.18)" : "transparent",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  cursor: "pointer",
-                  outline: "none",
                   color: revealOn ? C.gold : C.muted,
                   fontSize: 22,
                   fontWeight: 700,
@@ -4985,8 +4982,9 @@ function SessionCard({ session, oripa, fullLog, staff = [], onDraw, onWin, onHaz
   const [showStaffPicker, setShowStaffPicker] = useState(false);
   const [showStaffHistory, setShowStaffHistory] = useState(false);
   // 【スタッフ専用】排出済あたりの表示切替 (お客様には見えない)
-  // 切替はお客様名入力欄に隠しコード「0000」を入れて「追加」すると起きる(ActiveCustomers 側)。
-  // ここでは状態を sessionStorage から読み、全体イベントで同期するだけ。
+  // 切替方法: このカードの「景品を記録」ボタン横の「⋯」を1秒以内に3回連続タップ。
+  //   or お客様追加フォームの入力欄右端の「⋯」を3回タップ。
+  // sessionStorage でブラウザのタブ単位に保持、ページリロードでお客様モードに戻る。
   const [revealTaken, setRevealTaken] = useState(() => {
     try { return sessionStorage.getItem("oripa:revealTaken") === "1"; } catch (e) { return false; }
   });
@@ -4997,6 +4995,28 @@ function SessionCard({ session, oripa, fullLog, staff = [], onDraw, onWin, onHaz
     window.addEventListener("oripa:revealToggle", handler);
     return () => window.removeEventListener("oripa:revealToggle", handler);
   }, []);
+  // この SessionCard 自体での隠しコマンド(「景品を記録」横の ⋯ 3連タップ)
+  const secretTapCountRef = useRef(0);
+  const secretTapTimerRef = useRef(null);
+  const toggleRevealFromCard = () => {
+    const next = !revealTaken;
+    try { sessionStorage.setItem("oripa:revealTaken", next ? "1" : "0"); } catch (e) {}
+    try { window.dispatchEvent(new CustomEvent("oripa:revealToggle", { detail: { on: next } })); } catch (e) {}
+    try { if (navigator.vibrate) navigator.vibrate(30); } catch (e) {}
+    setRevealTaken(next);
+  };
+  const handleCardSecretTap = () => {
+    secretTapCountRef.current += 1;
+    if (secretTapTimerRef.current) clearTimeout(secretTapTimerRef.current);
+    if (secretTapCountRef.current >= 3) {
+      secretTapCountRef.current = 0;
+      toggleRevealFromCard();
+      return;
+    }
+    secretTapTimerRef.current = setTimeout(() => {
+      secretTapCountRef.current = 0;
+    }, 1000);
+  };
   const staffAssignments = Array.isArray(session.staffAssignments) ? session.staffAssignments : [];
   const currentStaffName = staffAssignments.length > 0
     ? staffAssignments[staffAssignments.length - 1].staffName
@@ -5278,13 +5298,43 @@ function SessionCard({ session, oripa, fullLog, staff = [], onDraw, onWin, onHaz
               >
                 ＋1口購入({yen(oripa.price)})
               </button>
-              <button
-                onClick={() => setShowWinPicker((v) => !v)}
-                className="press rounded-lg py-2.5"
-                style={{ border: `1px solid ${C.line}`, color: C.gold, fontWeight: 700, fontSize: 13 }}
-              >
-                景品を記録
-              </button>
+              <div style={{ position: "relative" }}>
+                <button
+                  onClick={() => setShowWinPicker((v) => !v)}
+                  className="press rounded-lg py-2.5"
+                  style={{ border: `1px solid ${C.line}`, color: C.gold, fontWeight: 700, fontSize: 13, width: "100%" }}
+                >
+                  景品を記録
+                </button>
+                {/* 【スタッフ専用・隠しコマンド】ボタン右上の見えない領域を3回タップで排出済切替。
+                    OFF時: 完全に透明 (スタッフだけが位置を知っている)
+                    ON時: 小さな金色のドット (解除可能にするため最小限表示) */}
+                <button
+                  type="button"
+                  onClick={(e) => { e.stopPropagation(); handleCardSecretTap(); }}
+                  aria-label=""
+                  tabIndex={-1}
+                  style={{
+                    position: "absolute",
+                    right: 4,
+                    top: 4,
+                    width: 22,
+                    height: 22,
+                    padding: 0,
+                    border: "none",
+                    background: "transparent",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    cursor: "default",
+                    outline: "none",
+                    opacity: revealTaken ? 1 : 0,
+                    transition: "opacity 0.15s ease",
+                  }}
+                >
+                  <span style={{ display: "inline-block", width: 7, height: 7, borderRadius: "50%", background: revealTaken ? C.gold : "transparent", boxShadow: revealTaken ? `0 0 6px rgba(232,185,75,0.8)` : "none" }} />
+                </button>
+              </div>
             </div>
             {prepaidLimitReached && (
               <div
@@ -7923,12 +7973,54 @@ function OripaEditCard({ oripa, fullLog, expanded, onToggle, updateOripa, delete
                 const day = String(d.getDate());
                 return `${m}/${day} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
               };
+              // CSV出力: あたり一覧をスプレッドシート形式でダウンロード
+              const exportTiersCSV = () => {
+                const esc = (v) => {
+                  const s = String(v == null ? "" : v);
+                  if (/[",\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
+                  return s;
+                };
+                const headers = ["No", "景品名", "金額"];
+                const sorted = [...oripa.tiers].sort((a, b) => (Number(b.amount) || 0) - (Number(a.amount) || 0));
+                const lines = [headers.join(",")];
+                sorted.forEach((t, idx) => {
+                  const amount = Number(t.amount) || 0;
+                  lines.push([
+                    idx + 1,
+                    t.name || "",
+                    amount,
+                  ].map(esc).join(","));
+                });
+                // 合計行
+                const totalAmount = sorted.reduce((a, t) => a + (Number(t.amount) || 0), 0);
+                lines.push("");
+                lines.push(["", "合計", totalAmount].map(esc).join(","));
+
+                const csv = "﻿" + lines.join("\n");
+                const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                const safeName = (oripa.name || "オリパ").replace(/[\/\\:*?"<>|]/g, "_").slice(0, 40);
+                a.download = `あたり一覧_${safeName}.csv`;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+              };
               return (
                 <>
                   <div className="flex items-center justify-between px-1" style={{ fontSize: 11, color: C.muted }}>
                     <span>あたり一覧({oripa.tiers.length}種)</span>
                     <span>{consumedCount > 0 ? `${consumedCount}種が当選済み` : "未当選"}</span>
                   </div>
+                  <button
+                    onClick={exportTiersCSV}
+                    className="press rounded-lg py-1.5 flex items-center justify-center gap-1.5"
+                    style={{ background: C.mint, color: C.ink, fontSize: 12, fontWeight: 700, border: "none", marginBottom: 2 }}
+                  >
+                    📊 あたり一覧をスプレッドシート(CSV)出力
+                  </button>
                   <div style={{ fontSize: 10, color: C.muted, marginBottom: 4 }}>
                     💡 行を右に長押しorスワイプで削除ボタン表示 / 鉛筆マークで編集
                   </div>
@@ -8859,25 +8951,50 @@ function ConfirmedShiftView({ confirmedShifts }) {
   const totalCells = Math.ceil((firstDow + daysInMonth) / 7) * 7;
   const dowLabels = ["日", "月", "火", "水", "木", "金", "土"];
 
-  // この月のスタッフ別集計
+  // この月のスタッフ別集計(勤務時間/深夜/総/休日)
+  // 深夜時間帯: 22:00〜翌5:00
   const monthStaffStats = useMemo(() => {
     const stats = {};
+    const workedDatesByStaff = {}; // 出勤日(重複除去)用
     for (let d = 1; d <= daysInMonth; d++) {
       const key = `${year}-${String(month + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
       const rows = byDate[key] || [];
       rows.forEach((e) => {
-        if (!stats[e.staffName]) stats[e.staffName] = { days: 0, hours: 0 };
-        stats[e.staffName].days += 1;
+        if (!stats[e.staffName]) stats[e.staffName] = { totalHours: 0, nightHours: 0 };
+        if (!workedDatesByStaff[e.staffName]) workedDatesByStaff[e.staffName] = new Set();
         if (e.start && e.end) {
           const [sh, sm] = e.start.split(":").map(Number);
           const [eh, em] = e.end.split(":").map(Number);
-          let h = (eh + em / 60) - (sh + sm / 60);
-          if (h < 0) h += 24; // 夜シフト(翌日跨ぎ): 20:00〜5:00 など
-          if (h > 0) stats[e.staffName].hours += h;
+          let s = sh + sm / 60;
+          let eHour = eh + em / 60;
+          if (eHour <= s) eHour += 24; // 夜シフト対応
+          const total = eHour - s;
+          // 深夜勤務時間 = シフトと「22:00〜翌5:00」の重なり
+          // 複数ウィンドウで判定(前日の夜end、当日の夜start〜翌日の夜end)
+          const windows = [[-2, 5], [22, 29], [46, 53]];
+          let night = 0;
+          for (const [ns, ne] of windows) {
+            night += Math.max(0, Math.min(eHour, ne) - Math.max(s, ns));
+          }
+          if (total > 0) stats[e.staffName].totalHours += total;
+          if (night > 0) stats[e.staffName].nightHours += night;
+          workedDatesByStaff[e.staffName].add(e.date);
         }
       });
     }
-    return Object.entries(stats);
+    // 休日 = 月の日数 - 出勤日数
+    return Object.entries(stats).map(([name, s]) => {
+      const workedDays = (workedDatesByStaff[name] || new Set()).size;
+      const restDays = Math.max(0, daysInMonth - workedDays);
+      const regularHours = Math.max(0, s.totalHours - s.nightHours);
+      return [name, {
+        totalHours: s.totalHours,
+        nightHours: s.nightHours,
+        regularHours,
+        workedDays,
+        restDays,
+      }];
+    });
   }, [byDate, year, month, daysInMonth]);
 
   return (
@@ -8927,26 +9044,26 @@ function ConfirmedShiftView({ confirmedShifts }) {
               <button
                 key={dateKey}
                 onClick={() => setExpandedDate(isExpanded ? null : dateKey)}
-                className="press rounded-lg p-1.5 flex flex-col gap-1 text-left"
+                className="press rounded-lg p-2 flex flex-col gap-1.5 text-left"
                 style={{
                   background: isExpanded ? C.surfaceAlt2 : (isToday ? "rgba(232,185,75,0.14)" : C.surfaceAlt),
                   border: `${isExpanded || isToday ? 2 : 1}px solid ${isExpanded ? C.gold : (isToday ? C.gold : C.line)}`,
-                  minHeight: 240,
+                  minHeight: 260,
                 }}
               >
-                <div style={{ fontSize: 18, fontWeight: 800, color: isSat ? "#4A90C2" : isSun ? C.coral : C.paper, textAlign: "center", lineHeight: 1, marginBottom: 2 }}>{dayNum}</div>
+                <div style={{ fontSize: 20, fontWeight: 800, color: isSat ? "#4A90C2" : isSun ? C.coral : C.paper, textAlign: "center", lineHeight: 1, marginBottom: 3 }}>{dayNum}</div>
                 {rows.length === 0 ? (
                   <div style={{ fontSize: 14, color: C.muted, textAlign: "center", marginTop: "auto", marginBottom: "auto" }}>—</div>
                 ) : (
                   rows.slice(0, 6).map((e, idx) => (
-                    <div key={idx} style={{ background: C.surface, borderLeft: `3px solid ${C.gold}`, borderRadius: 4, padding: "3px 5px" }}>
-                      <div style={{ fontSize: 12, fontWeight: 700, lineHeight: 1.15, wordBreak: "break-all", whiteSpace: "normal" }}>{e.staffName}</div>
-                      <div style={{ fontSize: 12, color: C.gold, fontFamily: FONT_MONO, marginTop: 2, fontWeight: 800 }}>{e.start}-{e.end}</div>
+                    <div key={idx} style={{ background: C.surface, borderLeft: `3px solid ${C.gold}`, borderRadius: 5, padding: "4px 6px" }}>
+                      <div style={{ fontSize: 13, fontWeight: 700, lineHeight: 1.2, wordBreak: "break-all", whiteSpace: "normal" }}>{e.staffName}</div>
+                      <div style={{ fontSize: 12, color: C.gold, fontFamily: FONT_MONO, marginTop: 3, fontWeight: 800 }}>{e.start}-{e.end}</div>
                     </div>
                   ))
                 )}
                 {rows.length > 6 && (
-                  <div style={{ fontSize: 10, color: C.gold, textAlign: "center", fontWeight: 700 }}>+{rows.length - 6}</div>
+                  <div style={{ fontSize: 11, color: C.gold, textAlign: "center", fontWeight: 700 }}>+{rows.length - 6}</div>
                 )}
               </button>
             );
@@ -9021,19 +9138,37 @@ function ConfirmedShiftView({ confirmedShifts }) {
         );
       })()}
 
-      {/* スタッフ別・月合計 */}
+      {/* スタッフ別・月合計 (勤務時間/深夜/総/休日) */}
       {monthStaffStats.length > 0 && (
-        <div className="rounded-lg p-2 flex flex-col gap-1" style={{ background: C.surfaceAlt, border: `1px solid ${C.line}` }}>
-          <div style={{ fontSize: 11, color: C.muted, marginBottom: 4 }}>スタッフ別・{month + 1}月合計</div>
-          <div className="grid grid-cols-2 gap-1">
+        <div className="rounded-xl p-3 flex flex-col gap-2" style={{ background: C.surfaceAlt, border: `1px solid ${C.line}` }}>
+          <div style={{ fontSize: 13, color: C.gold, fontWeight: 700, marginBottom: 4 }}>📊 スタッフ別・{month + 1}月合計</div>
+          <div className="flex flex-col gap-2">
             {monthStaffStats.map(([name, s]) => (
-              <div key={name} className="flex justify-between rounded px-2 py-1" style={{ background: C.surface }}>
-                <span style={{ fontSize: 12, fontWeight: 700 }}>{name}</span>
-                <span style={{ fontSize: 11, color: C.muted, fontFamily: FONT_MONO }}>
-                  {s.days}日 / {s.hours.toFixed(1)}h
-                </span>
+              <div key={name} className="rounded-lg p-3" style={{ background: C.surface, borderLeft: `4px solid ${C.gold}` }}>
+                <div style={{ fontSize: 15, fontWeight: 800, marginBottom: 6 }}>{name}</div>
+                <div className="grid grid-cols-2 gap-x-3 gap-y-1" style={{ fontSize: 12 }}>
+                  <div className="flex justify-between">
+                    <span style={{ color: C.muted }}>勤務時間</span>
+                    <span style={{ fontFamily: FONT_MONO, fontWeight: 700 }}>{s.regularHours.toFixed(1)}時間</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span style={{ color: C.muted }}>深夜勤務時間</span>
+                    <span style={{ fontFamily: FONT_MONO, fontWeight: 700, color: s.nightHours > 0 ? C.gold : C.muted }}>{s.nightHours.toFixed(1)}</span>
+                  </div>
+                </div>
+                <div className="flex justify-between items-center mt-2 pt-2" style={{ borderTop: `1px dashed ${C.line}` }}>
+                  <span style={{ fontSize: 13, color: C.paper, fontWeight: 700 }}>総勤務時間</span>
+                  <span style={{ fontFamily: FONT_MONO, fontWeight: 800, fontSize: 16, color: C.mint }}>{s.totalHours.toFixed(1)}時間</span>
+                </div>
+                <div className="flex justify-between items-center mt-1" style={{ fontSize: 12 }}>
+                  <span style={{ color: C.muted }}>休日</span>
+                  <span style={{ fontFamily: FONT_MONO, fontWeight: 700 }}>{s.restDays}日</span>
+                </div>
               </div>
             ))}
+          </div>
+          <div style={{ fontSize: 10, color: C.muted, textAlign: "center", marginTop: 2 }}>
+            深夜勤務時間 = 22:00〜翌5:00 の重なり / 休日 = 月の日数 − 出勤日数
           </div>
         </div>
       )}
@@ -9292,26 +9427,26 @@ function ShiftRequestList({ shiftRequests, deleteShiftRequest, publishConfirmedS
               <button
                 key={dateKey}
                 onClick={() => setExpandedDate(isExpanded ? null : dateKey)}
-                className="press rounded-md p-1.5 flex flex-col gap-1 text-left"
+                className="press rounded-lg p-2 flex flex-col gap-1.5 text-left"
                 style={{
                   background: isExpanded ? C.surfaceAlt2 : (isToday ? "rgba(232,185,75,0.14)" : C.surfaceAlt),
                   border: `${isExpanded || isToday ? 2 : 1}px solid ${isExpanded ? C.gold : (isToday ? C.gold : C.line)}`,
-                  minHeight: 130,
+                  minHeight: 180,
                 }}
               >
-                <div style={{ fontSize: 14, fontWeight: 700, color: isSat ? "#4A90C2" : isSun ? C.coral : C.paper, textAlign: "center", lineHeight: 1 }}>{dayNum}</div>
+                <div style={{ fontSize: 18, fontWeight: 800, color: isSat ? "#4A90C2" : isSun ? C.coral : C.paper, textAlign: "center", lineHeight: 1, marginBottom: 2 }}>{dayNum}</div>
                 {rows.length === 0 ? (
-                  <div style={{ fontSize: 10, color: C.muted, textAlign: "center", marginTop: "auto", marginBottom: "auto" }}>—</div>
+                  <div style={{ fontSize: 12, color: C.muted, textAlign: "center", marginTop: "auto", marginBottom: "auto" }}>—</div>
                 ) : (
-                  rows.slice(0, 3).map((e, idx) => (
-                    <div key={idx} style={{ background: C.surface, borderLeft: `3px solid ${C.gold}`, borderRadius: 4, padding: "3px 5px" }}>
-                      <div style={{ fontSize: 12, fontWeight: 700, lineHeight: 1.2, wordBreak: "break-all", whiteSpace: "normal" }}>{e.staffName}</div>
-                      <div style={{ fontSize: 11, color: C.gold, fontFamily: FONT_MONO, marginTop: 2, fontWeight: 700 }}>{e.start}-{e.end}</div>
+                  rows.slice(0, 4).map((e, idx) => (
+                    <div key={idx} style={{ background: C.surface, borderLeft: `3px solid ${C.gold}`, borderRadius: 4, padding: "4px 5px" }}>
+                      <div style={{ fontSize: 13, fontWeight: 700, lineHeight: 1.2, wordBreak: "break-all", whiteSpace: "normal" }}>{e.staffName}</div>
+                      <div style={{ fontSize: 12, color: C.gold, fontFamily: FONT_MONO, marginTop: 2, fontWeight: 800 }}>{e.start}-{e.end}</div>
                     </div>
                   ))
                 )}
-                {rows.length > 3 && (
-                  <div style={{ fontSize: 9, color: C.gold, textAlign: "center" }}>+{rows.length - 3}</div>
+                {rows.length > 4 && (
+                  <div style={{ fontSize: 11, color: C.gold, textAlign: "center", fontWeight: 700 }}>+{rows.length - 4}</div>
                 )}
               </button>
             );
