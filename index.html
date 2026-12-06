@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- BUILD: 2026-12-07T00:29:33+09:00 -->
+<!-- BUILD: 2026-12-07T01:05:30+09:00 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>トレぴ店舗管理システム</title>
@@ -45,7 +45,7 @@
   // ============================================================
   // BUILD_TIME — 新しい HTML をビルドするたび書き換わる
   // ============================================================
-  var BUILD_TIME = "2026-12-07T00:29:33+09:00";
+  var BUILD_TIME = "2026-12-07T01:05:30+09:00";
   window.__APP_BUILD_TIME = BUILD_TIME;
 
   // 【セーフティ】排出済切替は毎起動 OFF から始める(お客様の前で開いた時に誤って ON のままにならないよう)
@@ -8997,6 +8997,111 @@ function ConfirmedShiftView({ confirmedShifts }) {
     });
   }, [byDate, year, month, daysInMonth]);
 
+  // 出力オーバーレイ表示状態: null or "first"/"second"
+  const [exportHalf, setExportHalf] = useState(null);
+  const exportRef = useRef(null);
+
+  // 【PDF/CSV出力】前半(1-15日) または 後半(16-末) のシフト表を出力
+  const buildShiftMatrix = (halfKey) => {
+    // halfKey: "first" (1-15) or "second" (16-末)
+    const startD = halfKey === "first" ? 1 : 16;
+    const endD = halfKey === "first" ? Math.min(15, daysInMonth) : daysInMonth;
+    const dates = [];
+    for (let d = startD; d <= endD; d++) {
+      dates.push(`${year}-${String(month + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`);
+    }
+    // 対象期間に出勤したスタッフを集める (出現順)
+    const staffOrder = [];
+    const staffSeen = new Set();
+    dates.forEach((dk) => {
+      (byDate[dk] || []).forEach((e) => {
+        if (!staffSeen.has(e.staffName)) {
+          staffSeen.add(e.staffName);
+          staffOrder.push(e.staffName);
+        }
+      });
+    });
+    return { dates, staffOrder };
+  };
+  const exportShiftPDF = (halfKey) => {
+    // オーバーレイで表示するだけ。画像保存は overlay 側のボタンで。
+    setExportHalf(halfKey);
+  };
+  // html2canvas を動的ロードして PNG 保存
+  const loadHtml2Canvas = () => new Promise((resolve, reject) => {
+    if (window.html2canvas) return resolve(window.html2canvas);
+    const sc = document.createElement("script");
+    sc.src = "https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js";
+    sc.onload = () => resolve(window.html2canvas);
+    sc.onerror = (e) => reject(new Error("html2canvas loading failed"));
+    document.head.appendChild(sc);
+  });
+  const savePNG = async () => {
+    if (!exportRef.current) return;
+    try {
+      const h2c = await loadHtml2Canvas();
+      const canvas = await h2c(exportRef.current, { backgroundColor: "#f5f3ee", scale: 2, useCORS: true });
+      const link = document.createElement("a");
+      const halfLabel2 = exportHalf === "first" ? "前半" : "後半";
+      link.download = `確定シフト_${year}-${String(month + 1).padStart(2, "0")}_${halfLabel2}.png`;
+      link.href = canvas.toDataURL("image/png");
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    } catch (e) {
+      alert("画像生成失敗: " + (e && e.message) + "\nネット接続を確認してください。");
+    }
+  };
+  const printShift = () => {
+    // 現在のタブの window.print() を呼ぶ (iOS対応: ポップアップ回避)
+    // オーバーレイは position:fixed なので、他のUIは @media print で隠す
+    try {
+      // 印刷専用スタイルを挿入 (全ての要素を隠してオーバーレイ中身だけ表示)
+      const styleId = "__shift_print_style__";
+      let styleEl = document.getElementById(styleId);
+      if (!styleEl) {
+        styleEl = document.createElement("style");
+        styleEl.id = styleId;
+        styleEl.textContent = "@media print { body * { visibility: hidden !important; } .__shift_export_overlay__, .__shift_export_overlay__ * { visibility: visible !important; } .__shift_export_overlay__ { position: absolute !important; left: 0 !important; top: 0 !important; width: 100% !important; background: #fff !important; padding: 0 !important; overflow: visible !important; } .__shift_export_overlay__ > div:first-child, .__shift_export_overlay__ > div:first-child * { visibility: hidden !important; display: none !important; } .__shift_export_overlay__ > div:last-child { min-width: 0 !important; padding: 8px !important; } }";
+        document.head.appendChild(styleEl);
+      }
+      window.print();
+    } catch (e) {
+      alert("印刷の起動に失敗しました: " + (e && e.message));
+    }
+  };
+  const exportShiftCSV = (halfKey) => {
+    const { dates, staffOrder } = buildShiftMatrix(halfKey);
+    const halfLabel = halfKey === "first" ? "前半" : "後半";
+    const dowLabelsJP = ["日", "月", "火", "水", "木", "金", "土"];
+    const esc2 = (v) => {
+      const s = String(v == null ? "" : v);
+      if (/[",\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
+      return s;
+    };
+    const header = ["日", "曜", ...staffOrder];
+    const lines = [header.map(esc2).join(",")];
+    dates.forEach((dk) => {
+      const [y, m, d] = dk.split("-").map(Number);
+      const dow = new Date(y, m - 1, d).getDay();
+      const cells = staffOrder.map((n) => {
+        const slots = (byDate[dk] || []).filter((e) => e.staffName === n && (e.start || e.end));
+        return slots.map((s) => `${s.start}-${s.end}`).join(" / ");
+      });
+      lines.push([d, dowLabelsJP[dow], ...cells].map(esc2).join(","));
+    });
+    const csv = "﻿" + lines.join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `確定シフト_${year}-${String(month + 1).padStart(2, "0")}_${halfLabel}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="rounded-xl p-3 flex flex-col gap-3" style={{ background: C.surface, border: `1px solid ${C.line}` }}>
       {/* 月ナビ */}
@@ -9010,8 +9115,19 @@ function ConfirmedShiftView({ confirmedShifts }) {
         </div>
         <button onClick={goNext} className="press rounded-lg px-3 py-2" style={{ background: C.surfaceAlt, color: C.paper, fontWeight: 700 }}>▶</button>
       </div>
-      <div className="flex justify-center">
+      <div className="flex justify-center flex-wrap gap-1.5">
         <button onClick={goToday} className="press rounded-md px-3 py-1" style={{ border: `1px solid ${C.gold}`, color: C.gold, fontSize: 11, fontWeight: 700 }}>今月に戻る</button>
+      </div>
+      {/* カレンダー出力 (前半 / 後半) */}
+      <div className="rounded-lg p-2.5 flex flex-col gap-1.5" style={{ background: C.surfaceAlt, border: `1px solid ${C.line}` }}>
+        <div style={{ fontSize: 11, color: C.muted, fontWeight: 700, textAlign: "center" }}>📅 シフトカレンダー出力</div>
+        <div className="grid grid-cols-2 gap-1.5">
+          <button onClick={() => exportShiftPDF("first")} className="press rounded-md py-2" style={{ background: C.gold, color: C.ink, fontSize: 12, fontWeight: 700, border: "none" }}>📅 前半シフト表示</button>
+          <button onClick={() => exportShiftPDF("second")} className="press rounded-md py-2" style={{ background: C.gold, color: C.ink, fontSize: 12, fontWeight: 700, border: "none" }}>📅 後半シフト表示</button>
+        </div>
+        <div style={{ fontSize: 10, color: C.muted, textAlign: "center", marginTop: 2 }}>
+          ※ 表示後、📷 画像保存 ボタンでダウンロード
+        </div>
       </div>
 
       {!hasAny && (
@@ -9172,6 +9288,114 @@ function ConfirmedShiftView({ confirmedShifts }) {
           </div>
         </div>
       )}
+      {/* シフト出力オーバーレイ (前半/後半のカレンダー表示 + 画像保存) */}
+      {exportHalf && (() => {
+        const { dates: exDates, staffOrder: exStaff } = buildShiftMatrix(exportHalf);
+        const halfLabel = exportHalf === "first" ? "前半(1-15日)" : `後半(16-${daysInMonth}日)`;
+        // カレンダー形式: 7列(日〜土) × 必要行数
+        const [fy, fm, fd] = exDates[0].split("-").map(Number);
+        const firstDowEx = new Date(fy, fm - 1, fd).getDay();
+        const cellsArr = [];
+        for (let i = 0; i < firstDowEx; i++) cellsArr.push(null);
+        exDates.forEach((dk) => cellsArr.push(dk));
+        while (cellsArr.length % 7 !== 0) cellsArr.push(null);
+        // スタッフ合計 (期間限定)
+        const exStaffTotals = exStaff.map((name) => {
+          let total = 0, night = 0, days = 0;
+          exDates.forEach((dk) => {
+            (byDate[dk] || []).filter((e) => e.staffName === name && e.start && e.end).forEach((e) => {
+              days += 1;
+              const [sh, sm] = e.start.split(":").map(Number);
+              const [eh, em] = e.end.split(":").map(Number);
+              let s = sh + sm / 60; let eHour = eh + em / 60;
+              if (eHour <= s) eHour += 24;
+              total += (eHour - s);
+              const windows = [[-2, 5], [22, 29], [46, 53]];
+              for (const [ns, ne] of windows) {
+                night += Math.max(0, Math.min(eHour, ne) - Math.max(s, ns));
+              }
+            });
+          });
+          return { name, total, night, days, rest: exDates.length - days };
+        });
+        return (
+          <div className="__shift_export_overlay__" style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.8)", zIndex: 999, display: "flex", flexDirection: "column", padding: 12, overflow: "auto" }}>
+            <div className="flex items-center justify-between" style={{ background: C.gold, padding: "8px 12px", borderRadius: 8, marginBottom: 12, color: C.ink, position: "sticky", top: 0, zIndex: 2 }}>
+              <span style={{ fontWeight: 800, fontSize: 14 }}>📅 {year}年{month + 1}月 {halfLabel}</span>
+              <div className="flex gap-2">
+                <button onClick={savePNG} className="press rounded-md px-3 py-1.5" style={{ background: C.ink, color: C.gold, fontSize: 13, fontWeight: 800, border: "none" }}>📷 画像保存</button>
+                <button onClick={() => setExportHalf(null)} className="press rounded-md px-3 py-1.5" style={{ background: "transparent", color: C.ink, fontSize: 12, fontWeight: 700, border: `1px solid ${C.ink}` }}>✕ 閉じる</button>
+              </div>
+            </div>
+            <div ref={exportRef} style={{ background: "#f5f3ee", padding: 24, borderRadius: 12, color: "#1a1a1a", fontFamily: "Zen Kaku Gothic New, sans-serif", minWidth: 800 }}>
+              <h1 style={{ fontSize: 32, margin: "0 0 6px", fontWeight: 800, letterSpacing: -0.5 }}>📅 確定シフト</h1>
+              <div style={{ fontSize: 18, color: "#666", fontWeight: 700, marginBottom: 20 }}>{year}年 {month + 1}月 {halfLabel}</div>
+              {exStaff.length === 0 ? (
+                <div style={{ padding: 60, color: "#888", textAlign: "center", fontSize: 18 }}>この期間のシフトはありません</div>
+              ) : (
+                <>
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(7, 1fr)", gap: 6 }}>
+                    {["日", "月", "火", "水", "木", "金", "土"].map((d, i) => (
+                      <div key={d} style={{ background: i === 0 ? "#c0392b" : i === 6 ? "#2874a6" : "#22262f", color: "#fff", textAlign: "center", padding: "10px 0", fontWeight: 800, fontSize: 16, borderRadius: 6 }}>{d}</div>
+                    ))}
+                    {cellsArr.map((dk, idx) => {
+                      if (!dk) return <div key={`b-${idx}`} />;
+                      const [y, m, d] = dk.split("-").map(Number);
+                      const dow = new Date(y, m - 1, d).getDay();
+                      const isTodayCell = dk === todayKey();
+                      const bg = isTodayCell ? "#fff6d6" : dow === 0 ? "#fbf0f0" : dow === 6 ? "#eef5fa" : "#fafafa";
+                      const border = isTodayCell ? "2px solid #d4a944" : "2px solid #e5e5e5";
+                      const dateColor = dow === 0 ? "#c0392b" : dow === 6 ? "#2874a6" : "#1a1a1a";
+                      const entries = (byDate[dk] || []).slice().sort((a, b) => (a.start || "").localeCompare(b.start || "")).filter((e) => e.start || e.end);
+                      return (
+                        <div key={dk} style={{ background: bg, border, borderRadius: 8, minHeight: 160, padding: "10px 8px", display: "flex", flexDirection: "column", gap: 4 }}>
+                          <div style={{ fontSize: 22, fontWeight: 800, fontFamily: "JetBrains Mono, monospace", lineHeight: 1, marginBottom: 4, color: dateColor }}>{d}</div>
+                          {entries.length === 0 ? (
+                            <div style={{ fontSize: 14, color: "#bbb", textAlign: "center", margin: "auto 0" }}>休</div>
+                          ) : (
+                            entries.map((e, ei) => (
+                              <div key={ei} style={{ background: "#fff", borderLeft: "4px solid #d4a944", borderRadius: 4, padding: "6px 8px", marginBottom: 4, boxShadow: "0 1px 2px rgba(0,0,0,0.05)" }}>
+                                <div style={{ fontSize: 15, fontWeight: 800, lineHeight: 1.2, color: "#1a1a1a" }}>{e.staffName}</div>
+                                <div style={{ fontSize: 13, fontWeight: 700, color: "#a37800", fontFamily: "JetBrains Mono, monospace", marginTop: 2 }}>{e.start}-{e.end}</div>
+                              </div>
+                            ))
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <h2 style={{ fontSize: 22, margin: "32px 0 12px", fontWeight: 800 }}>📊 スタッフ別 合計</h2>
+                  <table style={{ borderCollapse: "collapse", width: "100%", fontSize: 15, background: "#fff", borderRadius: 8, overflow: "hidden" }}>
+                    <thead>
+                      <tr>
+                        <th style={{ background: "#22262f", color: "#fff", padding: "12px 10px", fontWeight: 700, textAlign: "left" }}>名前</th>
+                        <th style={{ background: "#22262f", color: "#fff", padding: "12px 10px", fontWeight: 700 }}>勤務時間</th>
+                        <th style={{ background: "#22262f", color: "#fff", padding: "12px 10px", fontWeight: 700 }}>深夜勤務</th>
+                        <th style={{ background: "#22262f", color: "#fff", padding: "12px 10px", fontWeight: 700 }}>総勤務時間</th>
+                        <th style={{ background: "#22262f", color: "#fff", padding: "12px 10px", fontWeight: 700 }}>出勤日</th>
+                        <th style={{ background: "#22262f", color: "#fff", padding: "12px 10px", fontWeight: 700 }}>休日</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {exStaffTotals.map((s) => (
+                        <tr key={s.name}>
+                          <td style={{ borderBottom: "1px solid #eee", padding: "12px 10px", fontSize: 18, fontWeight: 800 }}>{s.name}</td>
+                          <td style={{ borderBottom: "1px solid #eee", padding: "12px 10px", fontFamily: "JetBrains Mono", textAlign: "right", fontWeight: 700 }}>{(s.total - s.night).toFixed(1)} 時間</td>
+                          <td style={{ borderBottom: "1px solid #eee", padding: "12px 10px", fontFamily: "JetBrains Mono", textAlign: "right", fontWeight: 700, color: s.night > 0 ? "#a37800" : "#bbb" }}>{s.night.toFixed(1)} 時間</td>
+                          <td style={{ borderBottom: "1px solid #eee", padding: "12px 10px", fontFamily: "JetBrains Mono", textAlign: "right", fontWeight: 800, color: "#1e6f3e", fontSize: 17 }}>{s.total.toFixed(1)} 時間</td>
+                          <td style={{ borderBottom: "1px solid #eee", padding: "12px 10px", fontFamily: "JetBrains Mono", textAlign: "right", fontWeight: 700 }}>{s.days} 日</td>
+                          <td style={{ borderBottom: "1px solid #eee", padding: "12px 10px", fontFamily: "JetBrains Mono", textAlign: "right", fontWeight: 700 }}>{s.rest} 日</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  <div style={{ marginTop: 16, fontSize: 12, color: "#888" }}>深夜勤務時間 = 22:00〜翌5:00 の重なり / 休日 = 期間内日数 − 出勤日数</div>
+                </>
+              )}
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }
