@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- BUILD: 2026-12-07T00:04:16+09:00 -->
+<!-- BUILD: 2026-12-07T00:20:12+09:00 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>トレぴ店舗管理システム</title>
@@ -45,7 +45,7 @@
   // ============================================================
   // BUILD_TIME — 新しい HTML をビルドするたび書き換わる
   // ============================================================
-  var BUILD_TIME = "2026-12-07T00:04:16+09:00";
+  var BUILD_TIME = "2026-12-07T00:20:12+09:00";
   window.__APP_BUILD_TIME = BUILD_TIME;
 
   // 【セーフティ】排出済切替は毎起動 OFF から始める(お客様の前で開いた時に誤って ON のままにならないよう)
@@ -8909,25 +8909,50 @@ function ConfirmedShiftView({ confirmedShifts }) {
   const totalCells = Math.ceil((firstDow + daysInMonth) / 7) * 7;
   const dowLabels = ["日", "月", "火", "水", "木", "金", "土"];
 
-  // この月のスタッフ別集計
+  // この月のスタッフ別集計(勤務時間/深夜/総/休日)
+  // 深夜時間帯: 22:00〜翌5:00
   const monthStaffStats = useMemo(() => {
     const stats = {};
+    const workedDatesByStaff = {}; // 出勤日(重複除去)用
     for (let d = 1; d <= daysInMonth; d++) {
       const key = `${year}-${String(month + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
       const rows = byDate[key] || [];
       rows.forEach((e) => {
-        if (!stats[e.staffName]) stats[e.staffName] = { days: 0, hours: 0 };
-        stats[e.staffName].days += 1;
+        if (!stats[e.staffName]) stats[e.staffName] = { totalHours: 0, nightHours: 0 };
+        if (!workedDatesByStaff[e.staffName]) workedDatesByStaff[e.staffName] = new Set();
         if (e.start && e.end) {
           const [sh, sm] = e.start.split(":").map(Number);
           const [eh, em] = e.end.split(":").map(Number);
-          let h = (eh + em / 60) - (sh + sm / 60);
-          if (h < 0) h += 24; // 夜シフト(翌日跨ぎ): 20:00〜5:00 など
-          if (h > 0) stats[e.staffName].hours += h;
+          let s = sh + sm / 60;
+          let eHour = eh + em / 60;
+          if (eHour <= s) eHour += 24; // 夜シフト対応
+          const total = eHour - s;
+          // 深夜勤務時間 = シフトと「22:00〜翌5:00」の重なり
+          // 複数ウィンドウで判定(前日の夜end、当日の夜start〜翌日の夜end)
+          const windows = [[-2, 5], [22, 29], [46, 53]];
+          let night = 0;
+          for (const [ns, ne] of windows) {
+            night += Math.max(0, Math.min(eHour, ne) - Math.max(s, ns));
+          }
+          if (total > 0) stats[e.staffName].totalHours += total;
+          if (night > 0) stats[e.staffName].nightHours += night;
+          workedDatesByStaff[e.staffName].add(e.date);
         }
       });
     }
-    return Object.entries(stats);
+    // 休日 = 月の日数 - 出勤日数
+    return Object.entries(stats).map(([name, s]) => {
+      const workedDays = (workedDatesByStaff[name] || new Set()).size;
+      const restDays = Math.max(0, daysInMonth - workedDays);
+      const regularHours = Math.max(0, s.totalHours - s.nightHours);
+      return [name, {
+        totalHours: s.totalHours,
+        nightHours: s.nightHours,
+        regularHours,
+        workedDays,
+        restDays,
+      }];
+    });
   }, [byDate, year, month, daysInMonth]);
 
   return (
@@ -8977,26 +9002,26 @@ function ConfirmedShiftView({ confirmedShifts }) {
               <button
                 key={dateKey}
                 onClick={() => setExpandedDate(isExpanded ? null : dateKey)}
-                className="press rounded-lg p-1.5 flex flex-col gap-1 text-left"
+                className="press rounded-lg p-2 flex flex-col gap-1.5 text-left"
                 style={{
                   background: isExpanded ? C.surfaceAlt2 : (isToday ? "rgba(232,185,75,0.14)" : C.surfaceAlt),
                   border: `${isExpanded || isToday ? 2 : 1}px solid ${isExpanded ? C.gold : (isToday ? C.gold : C.line)}`,
-                  minHeight: 240,
+                  minHeight: 260,
                 }}
               >
-                <div style={{ fontSize: 18, fontWeight: 800, color: isSat ? "#4A90C2" : isSun ? C.coral : C.paper, textAlign: "center", lineHeight: 1, marginBottom: 2 }}>{dayNum}</div>
+                <div style={{ fontSize: 20, fontWeight: 800, color: isSat ? "#4A90C2" : isSun ? C.coral : C.paper, textAlign: "center", lineHeight: 1, marginBottom: 3 }}>{dayNum}</div>
                 {rows.length === 0 ? (
                   <div style={{ fontSize: 14, color: C.muted, textAlign: "center", marginTop: "auto", marginBottom: "auto" }}>—</div>
                 ) : (
                   rows.slice(0, 6).map((e, idx) => (
-                    <div key={idx} style={{ background: C.surface, borderLeft: `3px solid ${C.gold}`, borderRadius: 4, padding: "3px 5px" }}>
-                      <div style={{ fontSize: 12, fontWeight: 700, lineHeight: 1.15, wordBreak: "break-all", whiteSpace: "normal" }}>{e.staffName}</div>
-                      <div style={{ fontSize: 12, color: C.gold, fontFamily: FONT_MONO, marginTop: 2, fontWeight: 800 }}>{e.start}-{e.end}</div>
+                    <div key={idx} style={{ background: C.surface, borderLeft: `3px solid ${C.gold}`, borderRadius: 5, padding: "4px 6px" }}>
+                      <div style={{ fontSize: 13, fontWeight: 700, lineHeight: 1.2, wordBreak: "break-all", whiteSpace: "normal" }}>{e.staffName}</div>
+                      <div style={{ fontSize: 12, color: C.gold, fontFamily: FONT_MONO, marginTop: 3, fontWeight: 800 }}>{e.start}-{e.end}</div>
                     </div>
                   ))
                 )}
                 {rows.length > 6 && (
-                  <div style={{ fontSize: 10, color: C.gold, textAlign: "center", fontWeight: 700 }}>+{rows.length - 6}</div>
+                  <div style={{ fontSize: 11, color: C.gold, textAlign: "center", fontWeight: 700 }}>+{rows.length - 6}</div>
                 )}
               </button>
             );
@@ -9071,19 +9096,37 @@ function ConfirmedShiftView({ confirmedShifts }) {
         );
       })()}
 
-      {/* スタッフ別・月合計 */}
+      {/* スタッフ別・月合計 (勤務時間/深夜/総/休日) */}
       {monthStaffStats.length > 0 && (
-        <div className="rounded-lg p-2 flex flex-col gap-1" style={{ background: C.surfaceAlt, border: `1px solid ${C.line}` }}>
-          <div style={{ fontSize: 11, color: C.muted, marginBottom: 4 }}>スタッフ別・{month + 1}月合計</div>
-          <div className="grid grid-cols-2 gap-1">
+        <div className="rounded-xl p-3 flex flex-col gap-2" style={{ background: C.surfaceAlt, border: `1px solid ${C.line}` }}>
+          <div style={{ fontSize: 13, color: C.gold, fontWeight: 700, marginBottom: 4 }}>📊 スタッフ別・{month + 1}月合計</div>
+          <div className="flex flex-col gap-2">
             {monthStaffStats.map(([name, s]) => (
-              <div key={name} className="flex justify-between rounded px-2 py-1" style={{ background: C.surface }}>
-                <span style={{ fontSize: 12, fontWeight: 700 }}>{name}</span>
-                <span style={{ fontSize: 11, color: C.muted, fontFamily: FONT_MONO }}>
-                  {s.days}日 / {s.hours.toFixed(1)}h
-                </span>
+              <div key={name} className="rounded-lg p-3" style={{ background: C.surface, borderLeft: `4px solid ${C.gold}` }}>
+                <div style={{ fontSize: 15, fontWeight: 800, marginBottom: 6 }}>{name}</div>
+                <div className="grid grid-cols-2 gap-x-3 gap-y-1" style={{ fontSize: 12 }}>
+                  <div className="flex justify-between">
+                    <span style={{ color: C.muted }}>勤務時間</span>
+                    <span style={{ fontFamily: FONT_MONO, fontWeight: 700 }}>{s.regularHours.toFixed(1)}時間</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span style={{ color: C.muted }}>深夜勤務時間</span>
+                    <span style={{ fontFamily: FONT_MONO, fontWeight: 700, color: s.nightHours > 0 ? C.gold : C.muted }}>{s.nightHours.toFixed(1)}</span>
+                  </div>
+                </div>
+                <div className="flex justify-between items-center mt-2 pt-2" style={{ borderTop: `1px dashed ${C.line}` }}>
+                  <span style={{ fontSize: 13, color: C.paper, fontWeight: 700 }}>総勤務時間</span>
+                  <span style={{ fontFamily: FONT_MONO, fontWeight: 800, fontSize: 16, color: C.mint }}>{s.totalHours.toFixed(1)}時間</span>
+                </div>
+                <div className="flex justify-between items-center mt-1" style={{ fontSize: 12 }}>
+                  <span style={{ color: C.muted }}>休日</span>
+                  <span style={{ fontFamily: FONT_MONO, fontWeight: 700 }}>{s.restDays}日</span>
+                </div>
               </div>
             ))}
+          </div>
+          <div style={{ fontSize: 10, color: C.muted, textAlign: "center", marginTop: 2 }}>
+            深夜勤務時間 = 22:00〜翌5:00 の重なり / 休日 = 月の日数 − 出勤日数
           </div>
         </div>
       )}
@@ -9342,26 +9385,26 @@ function ShiftRequestList({ shiftRequests, deleteShiftRequest, publishConfirmedS
               <button
                 key={dateKey}
                 onClick={() => setExpandedDate(isExpanded ? null : dateKey)}
-                className="press rounded-md p-1.5 flex flex-col gap-1 text-left"
+                className="press rounded-lg p-2 flex flex-col gap-1.5 text-left"
                 style={{
                   background: isExpanded ? C.surfaceAlt2 : (isToday ? "rgba(232,185,75,0.14)" : C.surfaceAlt),
                   border: `${isExpanded || isToday ? 2 : 1}px solid ${isExpanded ? C.gold : (isToday ? C.gold : C.line)}`,
-                  minHeight: 130,
+                  minHeight: 180,
                 }}
               >
-                <div style={{ fontSize: 14, fontWeight: 700, color: isSat ? "#4A90C2" : isSun ? C.coral : C.paper, textAlign: "center", lineHeight: 1 }}>{dayNum}</div>
+                <div style={{ fontSize: 18, fontWeight: 800, color: isSat ? "#4A90C2" : isSun ? C.coral : C.paper, textAlign: "center", lineHeight: 1, marginBottom: 2 }}>{dayNum}</div>
                 {rows.length === 0 ? (
-                  <div style={{ fontSize: 10, color: C.muted, textAlign: "center", marginTop: "auto", marginBottom: "auto" }}>—</div>
+                  <div style={{ fontSize: 12, color: C.muted, textAlign: "center", marginTop: "auto", marginBottom: "auto" }}>—</div>
                 ) : (
-                  rows.slice(0, 3).map((e, idx) => (
-                    <div key={idx} style={{ background: C.surface, borderLeft: `3px solid ${C.gold}`, borderRadius: 4, padding: "3px 5px" }}>
-                      <div style={{ fontSize: 12, fontWeight: 700, lineHeight: 1.2, wordBreak: "break-all", whiteSpace: "normal" }}>{e.staffName}</div>
-                      <div style={{ fontSize: 11, color: C.gold, fontFamily: FONT_MONO, marginTop: 2, fontWeight: 700 }}>{e.start}-{e.end}</div>
+                  rows.slice(0, 4).map((e, idx) => (
+                    <div key={idx} style={{ background: C.surface, borderLeft: `3px solid ${C.gold}`, borderRadius: 4, padding: "4px 5px" }}>
+                      <div style={{ fontSize: 13, fontWeight: 700, lineHeight: 1.2, wordBreak: "break-all", whiteSpace: "normal" }}>{e.staffName}</div>
+                      <div style={{ fontSize: 12, color: C.gold, fontFamily: FONT_MONO, marginTop: 2, fontWeight: 800 }}>{e.start}-{e.end}</div>
                     </div>
                   ))
                 )}
-                {rows.length > 3 && (
-                  <div style={{ fontSize: 9, color: C.gold, textAlign: "center" }}>+{rows.length - 3}</div>
+                {rows.length > 4 && (
+                  <div style={{ fontSize: 11, color: C.gold, textAlign: "center", fontWeight: 700 }}>+{rows.length - 4}</div>
                 )}
               </button>
             );
