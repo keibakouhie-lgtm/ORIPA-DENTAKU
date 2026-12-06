@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- BUILD: 2026-12-06T15:01:39+09:00 -->
+<!-- BUILD: 2026-12-06T15:06:06+09:00 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>トレぴ店舗管理システム</title>
@@ -45,7 +45,7 @@
   // ============================================================
   // BUILD_TIME — 新しい HTML をビルドするたび書き換わる
   // ============================================================
-  var BUILD_TIME = "2026-12-06T15:01:39+09:00";
+  var BUILD_TIME = "2026-12-06T15:06:06+09:00";
   window.__APP_BUILD_TIME = BUILD_TIME;
 
   // ============================================================
@@ -4430,32 +4430,36 @@ function ActiveCustomers({ oripaList, logsById, sessions, customers, staff = [],
                 autoFocus
                 autoComplete="off"
               />
-              {/* 【スタッフ専用・隠しコマンド】入力欄の右端にある小さなドットを3回タップで、
-                  排出済あたりの表示を切替。お客様にはUIの装飾にしか見えない。 */}
+              {/* 【スタッフ専用・隠しコマンド】入力欄の右端の「⋯」を3回タップで、
+                  排出済あたりの表示を切替。普通の「もっと」メニューに見える。 */}
               <button
                 type="button"
                 onClick={handleSecretTap}
-                aria-label=""
+                aria-label="more"
                 tabIndex={-1}
                 style={{
                   position: "absolute",
-                  right: 10,
+                  right: 6,
                   top: "50%",
                   transform: "translateY(-50%)",
-                  width: 14,
-                  height: 14,
+                  width: 32,
+                  height: 32,
                   padding: 0,
                   border: "none",
                   background: "transparent",
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "center",
-                  cursor: "default",
+                  cursor: "pointer",
                   outline: "none",
+                  color: C.muted,
+                  fontSize: 22,
+                  fontWeight: 700,
+                  lineHeight: 1,
+                  letterSpacing: 2,
+                  opacity: 0.7,
                 }}
-              >
-                <span style={{ display: "inline-block", width: 4, height: 4, borderRadius: "50%", background: "#3a3f48", opacity: 0.6 }} />
-              </button>
+              >⋯</button>
             </div>
             {showSuggestions && nameSuggestions.length > 0 && (
               <div
