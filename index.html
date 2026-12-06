@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- BUILD: 2026-12-06T17:43:54+09:00 -->
+<!-- BUILD: 2026-12-06T18:34:02+09:00 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>トレぴ店舗管理システム</title>
@@ -45,7 +45,7 @@
   // ============================================================
   // BUILD_TIME — 新しい HTML をビルドするたび書き換わる
   // ============================================================
-  var BUILD_TIME = "2026-12-06T17:43:54+09:00";
+  var BUILD_TIME = "2026-12-06T18:34:02+09:00";
   window.__APP_BUILD_TIME = BUILD_TIME;
 
   // 【セーフティ】排出済切替は毎起動 OFF から始める(お客様の前で開いた時に誤って ON のままにならないよう)
@@ -8576,12 +8576,13 @@ function ShiftSubmit({ staff, shiftRequests, submitShiftRequest, onSubmitted }) 
     const isWeekend = dow === 0 || dow === 6;
     return isWeekend ? { start: "12:00", end: "20:00" } : { start: "14:00", end: "20:00" };
   };
-  const makeDefaultEntry = (d) => ({ date: d, ...defaultTimesForDate(d), note: "" });
 
   const [name, setName] = useState("");
   const [periodStart, setPeriodStart] = useState(biweeklyPeriodStart(todayKey()));
   const days = biweeklyDates(periodStart);
-  // All days default to 休み (empty start/end). Tap "勤務可能" to toggle on and populate default times.
+  // entries は {date, start, end, note} のフラット配列。
+  // 同じ date で複数件持てる → 中抜けシフトに対応 (例: 11:00-17:00 と 19:00-22:00)
+  // 初期状態は各日1件、start/end 空 (= 休み)
   const [entries, setEntries] = useState(() => days.map((d) => ({ date: d, start: "", end: "", note: "" })));
   const [submitted, setSubmitted] = useState(false);
 
@@ -8590,7 +8591,36 @@ function ShiftSubmit({ staff, shiftRequests, submitShiftRequest, onSubmitted }) 
     setSubmitted(false);
   }, [periodStart]);
 
-  const updEntry = (i, k, v) => setEntries((prev) => prev.map((e, ei) => (ei === i ? { ...e, [k]: v } : e)));
+  // 特定日の index からそのエントリを更新
+  const updEntryByIndex = (i, k, v) => setEntries((prev) => prev.map((e, ei) => (ei === i ? { ...e, [k]: v } : e)));
+  // 特定日に2つ目以降の時間帯を追加
+  const addSlotForDate = (date) => {
+    setEntries((prev) => {
+      const def = defaultTimesForDate(date);
+      const next = [...prev];
+      // 同じ日のエントリの最後の次に挿入
+      const lastIdx = (() => {
+        let last = -1;
+        next.forEach((e, i) => { if (e.date === date) last = i; });
+        return last;
+      })();
+      next.splice(lastIdx + 1, 0, { date, ...def, note: "" });
+      return next;
+    });
+  };
+  // 特定インデックスの時間帯を削除(その日の最後の1件なら「休み」に戻す)
+  const removeSlotByIndex = (i) => {
+    setEntries((prev) => {
+      const target = prev[i];
+      if (!target) return prev;
+      const slotsOfSameDate = prev.filter((e) => e.date === target.date).length;
+      if (slotsOfSameDate <= 1) {
+        // 唯一のエントリなら削除せず start/end をクリア (= 休み)
+        return prev.map((e, ei) => ei === i ? { ...e, start: "", end: "", note: "" } : e);
+      }
+      return prev.filter((_, ei) => ei !== i);
+    });
+  };
 
   const canSubmit = name.trim() && entries.some((e) => e.start || e.end || e.note);
 
@@ -8657,59 +8687,90 @@ function ShiftSubmit({ staff, shiftRequests, submitShiftRequest, onSubmitted }) 
 
       <div style={{ fontSize: 11, color: C.muted, lineHeight: 1.5 }}>
         デフォルトは全日「休み」です。働ける日は「勤務可能」ボタンを押してください。<br/>
-        時間は自動で入ります(平日14:00-20:00 / 土日12:00-20:00)。必要に応じて調整できます。
+        中抜け(11-17 と 19-22 等)は「+時間帯を追加」ボタンで対応。夜シフト(20-5時等)は時刻そのまま入れればOK。
       </div>
 
       <div className="flex flex-col gap-2">
-        {entries.map((e, i) => {
-          const isActive = !!(e.start || e.end);
+        {days.map((date) => {
+          // この日のエントリ一覧とインデックス
+          const slotIndexes = [];
+          entries.forEach((e, i) => { if (e.date === date) slotIndexes.push(i); });
+          const slots = slotIndexes.map((i) => ({ ...entries[i], _idx: i }));
+          const hasActiveSlot = slots.some((s) => s.start || s.end);
           return (
-          <div key={e.date} className="rounded-lg p-3" style={{ background: C.surface, border: `1px solid ${isActive ? C.gold : C.line}` }}>
-            <div className="flex items-center justify-between mb-2">
-              <div style={{ fontSize: 12, color: isActive ? C.gold : C.muted, fontWeight: 700 }}>{fmtDateKey(e.date)}</div>
-              <button
-                onClick={() => {
-                  if (isActive) {
-                    updEntry(i, "start", "");
-                    updEntry(i, "end", "");
-                  } else {
-                    const def = defaultTimesForDate(e.date);
-                    updEntry(i, "start", def.start);
-                    updEntry(i, "end", def.end);
-                  }
-                }}
-                className="press rounded-full px-3 py-1"
-                style={{ background: isActive ? C.gold : C.surfaceAlt2, color: isActive ? C.ink : C.paper, fontSize: 11, fontWeight: 700, border: isActive ? "none" : `1px solid ${C.line}` }}
-              >
-                {isActive ? "✓ 勤務可能" : "勤務可能"}
-              </button>
+            <div key={date} className="rounded-lg p-3 flex flex-col gap-2" style={{ background: C.surface, border: `1px solid ${hasActiveSlot ? C.gold : C.line}` }}>
+              <div className="flex items-center justify-between">
+                <div style={{ fontSize: 12, color: hasActiveSlot ? C.gold : C.muted, fontWeight: 700 }}>{fmtDateKey(date)}</div>
+                {!hasActiveSlot && (
+                  <button
+                    onClick={() => {
+                      // 最初の「休み」スロットにデフォルト時刻をセット
+                      const firstIdx = slotIndexes[0];
+                      if (firstIdx == null) return;
+                      const def = defaultTimesForDate(date);
+                      updEntryByIndex(firstIdx, "start", def.start);
+                      updEntryByIndex(firstIdx, "end", def.end);
+                    }}
+                    className="press rounded-full px-3 py-1"
+                    style={{ background: C.surfaceAlt2, color: C.paper, fontSize: 11, fontWeight: 700, border: `1px solid ${C.line}` }}
+                  >勤務可能</button>
+                )}
+                {hasActiveSlot && (
+                  <button
+                    onClick={() => { slotIndexes.forEach((i) => removeSlotByIndex(i)); }}
+                    className="press rounded-full px-3 py-1"
+                    style={{ background: C.gold, color: C.ink, fontSize: 11, fontWeight: 700, border: "none" }}
+                  >✓ 勤務可能 → 休み</button>
+                )}
+              </div>
+              {hasActiveSlot && slots.map((s, slotOrder) => (
+                <div key={s._idx} className="flex items-center gap-2">
+                  {slots.length > 1 && (
+                    <span style={{ fontSize: 10, color: C.muted, fontFamily: FONT_MONO, minWidth: 28, textAlign: "center", fontWeight: 700 }}>
+                      #{slotOrder + 1}
+                    </span>
+                  )}
+                  <input
+                    type="time"
+                    value={s.start}
+                    onChange={(ev) => updEntryByIndex(s._idx, "start", ev.target.value)}
+                    style={{ ...inputStyle, fontFamily: FONT_MONO, flex: 1, padding: "8px 10px" }}
+                  />
+                  <span style={{ fontSize: 12, color: C.muted }}>〜</span>
+                  <input
+                    type="time"
+                    value={s.end}
+                    onChange={(ev) => updEntryByIndex(s._idx, "end", ev.target.value)}
+                    style={{ ...inputStyle, fontFamily: FONT_MONO, flex: 1, padding: "8px 10px" }}
+                  />
+                  {slots.length > 1 && (
+                    <button
+                      onClick={() => removeSlotByIndex(s._idx)}
+                      className="press rounded-full"
+                      style={{ background: "rgba(226,105,79,0.15)", color: C.coral, width: 28, height: 28, fontSize: 14, fontWeight: 700, border: "none" }}
+                      aria-label="この時間帯を削除"
+                    >×</button>
+                  )}
+                </div>
+              ))}
+              {hasActiveSlot && (
+                <button
+                  onClick={() => addSlotForDate(date)}
+                  className="press rounded-lg py-1.5"
+                  style={{ background: "transparent", border: `1px dashed ${C.gold}`, color: C.gold, fontSize: 11, fontWeight: 700 }}
+                >
+                  + 時間帯を追加(中抜け)
+                </button>
+              )}
+              {hasActiveSlot && (
+                <input
+                  value={slots[0].note || ""}
+                  onChange={(ev) => updEntryByIndex(slots[0]._idx, "note", ev.target.value)}
+                  placeholder="メモ(任意)"
+                  style={{ ...inputStyle, fontFamily: FONT_BODY, padding: "6px 10px", fontSize: 12 }}
+                />
+              )}
             </div>
-            {isActive && (
-            <div className="flex items-center gap-2">
-              <input
-                type="time"
-                value={e.start}
-                onChange={(ev) => updEntry(i, "start", ev.target.value)}
-                style={{ ...inputStyle, fontFamily: FONT_MONO, flex: 1, padding: "8px 10px" }}
-              />
-              <span style={{ fontSize: 12, color: C.muted }}>〜</span>
-              <input
-                type="time"
-                value={e.end}
-                onChange={(ev) => updEntry(i, "end", ev.target.value)}
-                style={{ ...inputStyle, fontFamily: FONT_MONO, flex: 1, padding: "8px 10px" }}
-              />
-            </div>
-            )}
-            {isActive && (
-              <input
-                value={e.note}
-                onChange={(ev) => updEntry(i, "note", ev.target.value)}
-                placeholder="メモ(任意)"
-                style={{ ...inputStyle, fontFamily: FONT_BODY, marginTop: 6, padding: "6px 10px", fontSize: 12 }}
-              />
-            )}
-          </div>
           );
         })}
       </div>
@@ -8810,7 +8871,8 @@ function ConfirmedShiftView({ confirmedShifts }) {
         if (e.start && e.end) {
           const [sh, sm] = e.start.split(":").map(Number);
           const [eh, em] = e.end.split(":").map(Number);
-          const h = (eh + em / 60) - (sh + sm / 60);
+          let h = (eh + em / 60) - (sh + sm / 60);
+          if (h < 0) h += 24; // 夜シフト(翌日跨ぎ): 20:00〜5:00 など
           if (h > 0) stats[e.staffName].hours += h;
         }
       });
@@ -8869,7 +8931,7 @@ function ConfirmedShiftView({ confirmedShifts }) {
                 style={{
                   background: isExpanded ? C.surfaceAlt2 : (isToday ? "rgba(232,185,75,0.14)" : C.surfaceAlt),
                   border: `${isExpanded || isToday ? 2 : 1}px solid ${isExpanded ? C.gold : (isToday ? C.gold : C.line)}`,
-                  minHeight: 210,
+                  minHeight: 240,
                 }}
               >
                 <div style={{ fontSize: 18, fontWeight: 800, color: isSat ? "#4A90C2" : isSun ? C.coral : C.paper, textAlign: "center", lineHeight: 1, marginBottom: 2 }}>{dayNum}</div>
@@ -8879,7 +8941,7 @@ function ConfirmedShiftView({ confirmedShifts }) {
                   rows.slice(0, 6).map((e, idx) => (
                     <div key={idx} style={{ background: C.surface, borderLeft: `3px solid ${C.gold}`, borderRadius: 4, padding: "3px 5px" }}>
                       <div style={{ fontSize: 12, fontWeight: 700, lineHeight: 1.15, wordBreak: "break-all", whiteSpace: "normal" }}>{e.staffName}</div>
-                      <div style={{ fontSize: 10, color: C.gold, fontFamily: FONT_MONO, marginTop: 1, fontWeight: 700 }}>{e.start}-{e.end}</div>
+                      <div style={{ fontSize: 12, color: C.gold, fontFamily: FONT_MONO, marginTop: 2, fontWeight: 800 }}>{e.start}-{e.end}</div>
                     </div>
                   ))
                 )}
@@ -8903,7 +8965,8 @@ function ConfirmedShiftView({ confirmedShifts }) {
           if (e.start && e.end) {
             const [sh, sm] = e.start.split(":").map(Number);
             const [eh, em2] = e.end.split(":").map(Number);
-            const h = (eh + em2 / 60) - (sh + sm / 60);
+            let h = (eh + em2 / 60) - (sh + sm / 60);
+            if (h < 0) h += 24; // 夜シフト対応
             if (h > 0) totalHours += h;
           }
         });
@@ -8929,7 +8992,9 @@ function ConfirmedShiftView({ confirmedShifts }) {
                   if (e.start && e.end) {
                     const [sh, sm] = e.start.split(":").map(Number);
                     const [eh, em2] = e.end.split(":").map(Number);
-                    hours = Math.max(0, (eh + em2 / 60) - (sh + sm / 60));
+                    let h = (eh + em2 / 60) - (sh + sm / 60);
+                    if (h < 0) h += 24; // 夜シフト対応
+                    hours = Math.max(0, h);
                   }
                   return (
                     <div key={idx} className="rounded-lg p-3 flex items-center justify-between gap-2" style={{ background: C.surfaceAlt, borderLeft: `4px solid ${C.gold}` }}>
