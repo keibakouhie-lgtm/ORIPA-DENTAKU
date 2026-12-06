@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- BUILD: 2026-12-07T00:42:22+09:00 -->
+<!-- BUILD: 2026-12-07T00:47:24+09:00 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>トレぴ店舗管理システム</title>
@@ -45,7 +45,7 @@
   // ============================================================
   // BUILD_TIME — 新しい HTML をビルドするたび書き換わる
   // ============================================================
-  var BUILD_TIME = "2026-12-07T00:42:22+09:00";
+  var BUILD_TIME = "2026-12-07T00:47:24+09:00";
   window.__APP_BUILD_TIME = BUILD_TIME;
 
   // 【セーフティ】排出済切替は毎起動 OFF から始める(お客様の前で開いた時に誤って ON のままにならないよう)
@@ -9050,82 +9050,141 @@ function ConfirmedShiftView({ confirmedShifts }) {
       });
       return { name, total, night, days, rest: dates.length - days };
     });
+    // カレンダー形式: 7列(日〜土) × 必要行数
+    // 期間の最初の日の曜日を取得、前方にパディング
+    const [fy, fm, fd] = dates[0].split("-").map(Number);
+    const firstDow = new Date(fy, fm - 1, fd).getDay();
+    const lastDateObj = (() => { const [ly, lm, ld] = dates[dates.length - 1].split("-").map(Number); return new Date(ly, lm - 1, ld); })();
+    const lastDow = lastDateObj.getDay();
+    const totalCells = firstDow + dates.length + (6 - lastDow);
+    const cellsArr = [];
+    for (let i = 0; i < firstDow; i++) cellsArr.push(null); // 前パディング
+    dates.forEach((dk) => cellsArr.push(dk));
+    while (cellsArr.length % 7 !== 0) cellsArr.push(null); // 末尾パディング
+    const rowsCount = cellsArr.length / 7;
+    const todayKey2 = todayKey();
+
     const html = `
       <style>
-        /* 確定シフト専用スタイル(可読性重視) */
-        h1.shift { font-size: 26px; margin: 4px 0 12px; }
-        .shift-period { font-size: 14px; color: #555; margin-bottom: 16px; }
-        table.shift-grid { border-collapse: collapse; width: 100%; font-size: 14px; }
-        table.shift-grid th { background: #22262f; color: #fff; padding: 10px 6px; border: 1px solid #444; font-weight: 700; text-align: center; font-size: 14px; }
-        table.shift-grid td { border: 1px solid #ccc; padding: 10px 6px; vertical-align: middle; }
-        table.shift-grid td.date { text-align: center; font-weight: 800; font-size: 18px; font-family: 'JetBrains Mono', monospace; }
-        table.shift-grid td.dow { text-align: center; font-weight: 700; font-size: 14px; }
-        table.shift-grid td.slot { text-align: center; font-family: 'JetBrains Mono', monospace; font-size: 14px; font-weight: 700; color: #a37800; min-width: 80px; }
-        table.shift-grid tr.sat { background: #f0f7fc; }
-        table.shift-grid tr.sun { background: #fbf0f0; }
-        table.shift-grid tr.today { background: #fffaea; }
-        table.shift-totals { border-collapse: collapse; width: 100%; font-size: 14px; margin-top: 8px; }
-        table.shift-totals th { background: #22262f; color: #fff; padding: 10px 8px; border: 1px solid #444; font-weight: 700; }
-        table.shift-totals td { border: 1px solid #ccc; padding: 10px 8px; }
-        table.shift-totals td.num { font-family: 'JetBrains Mono', monospace; text-align: right; font-size: 14px; }
-        h2.shift { font-size: 18px; margin: 28px 0 10px; border-bottom: 2px solid #444; padding-bottom: 6px; }
+        body.cal-body { background: #f5f3ee; font-family: 'Zen Kaku Gothic New', -apple-system, sans-serif; color:#1a1a1a; margin: 16px; }
+        .cal-wrap { background: #fff; border-radius: 12px; padding: 24px; box-shadow: 0 2px 8px rgba(0,0,0,0.08); max-width: 1400px; margin: 0 auto; }
+        h1.cal { font-size: 32px; margin: 0 0 6px; font-weight: 800; letter-spacing: -0.5px; }
+        .cal-period { font-size: 18px; color: #666; font-weight: 700; margin-bottom: 20px; }
+        .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+        .cal-dow-header { background: #22262f; color: #fff; text-align: center; padding: 10px 0; font-weight: 800; font-size: 16px; border-radius: 6px; }
+        .cal-dow-header.sun { background: #c0392b; }
+        .cal-dow-header.sat { background: #2874a6; }
+        .cal-cell { background: #fafafa; border: 2px solid #e5e5e5; border-radius: 8px; min-height: 160px; padding: 10px 8px; display: flex; flex-direction: column; gap: 4px; }
+        .cal-cell.today { background: #fff6d6; border-color: #d4a944; }
+        .cal-cell.sat { background: #eef5fa; }
+        .cal-cell.sun { background: #fbf0f0; }
+        .cal-cell.empty { background: transparent; border: none; }
+        .cal-date { font-size: 22px; font-weight: 800; font-family: 'JetBrains Mono', monospace; line-height: 1; margin-bottom: 4px; }
+        .cal-date.sun { color: #c0392b; }
+        .cal-date.sat { color: #2874a6; }
+        .cal-entry { background: #fff; border-left: 4px solid #d4a944; border-radius: 4px; padding: 6px 8px; margin-bottom: 4px; box-shadow: 0 1px 2px rgba(0,0,0,0.05); }
+        .cal-entry-name { font-size: 15px; font-weight: 800; line-height: 1.2; color: #1a1a1a; }
+        .cal-entry-time { font-size: 13px; font-weight: 700; color: #a37800; font-family: 'JetBrains Mono', monospace; margin-top: 2px; }
+        .cal-rest { font-size: 14px; color: #bbb; text-align: center; margin: auto 0; }
+        /* 合計表 */
+        h2.cal { font-size: 22px; margin: 32px 0 12px; font-weight: 800; }
+        table.cal-totals { border-collapse: collapse; width: 100%; font-size: 15px; background: #fff; border-radius: 8px; overflow: hidden; }
+        table.cal-totals th { background: #22262f; color: #fff; padding: 12px 10px; font-weight: 700; text-align: left; }
+        table.cal-totals td { border-bottom: 1px solid #eee; padding: 12px 10px; }
+        table.cal-totals td.num { font-family: 'JetBrains Mono', monospace; text-align: right; font-size: 15px; font-weight: 700; }
+        .cal-foot { margin-top: 16px; font-size: 12px; color: #888; }
+        .cal-download-btn { display:inline-block; padding: 10px 20px; background:#d4a944; color:#1a1a1a; border:none; border-radius: 6px; font-size:14px; font-weight:800; cursor:pointer; margin-right:8px; margin-bottom: 16px; }
+        .cal-download-btn.print { background: #22262f; color: #fff; }
         @media print {
-          body { margin: 10mm; }
-          table.shift-grid td { padding: 6px 4px; }
+          body.cal-body { margin: 0; background: #fff; }
+          .cal-wrap { box-shadow: none; padding: 10px; max-width: none; }
+          .no-print { display: none !important; }
+          .cal-grid { gap: 3px; }
+          .cal-cell { min-height: 110px; padding: 6px 4px; }
         }
       </style>
-      <h1 class="shift">確定シフト</h1>
-      <div class="shift-period"><b style="font-size:16px">${year}年 ${month + 1}月 ${halfLabel}</b> / 出力: ${new Date().toLocaleString("ja-JP")}</div>
-      ${staffOrder.length === 0 ? '<div style="padding:40px;color:#888;text-align:center;font-size:16px">この期間のシフトはありません</div>' : `
-      <table class="shift-grid">
-        <thead>
-          <tr>
-            <th style="width:60px">日</th>
-            <th style="width:40px">曜</th>
-            ${staffOrder.map((n) => `<th>${esc2(n)}</th>`).join("")}
-          </tr>
-        </thead>
-        <tbody>
-          ${dates.map((dk) => {
-            const [y, m, d] = dk.split("-").map(Number);
-            const dow = new Date(y, m - 1, d).getDay();
-            const todayKey2 = todayKey();
-            const rowClass = dk === todayKey2 ? "today" : (dow === 0 ? "sun" : dow === 6 ? "sat" : "");
-            const dateColor = dow === 0 ? "color:#c0392b" : dow === 6 ? "color:#2874a6" : "";
-            return `<tr class="${rowClass}"><td class="date" style="${dateColor}">${d}</td><td class="dow" style="${dateColor}">${dowLabelsJP[dow]}</td>${staffOrder.map((n) => {
-              const c = cellFor(dk, n);
-              return `<td class="slot">${c || "<span style=\"color:#bbb\">−</span>"}</td>`;
-            }).join("")}</tr>`;
-          }).join("")}
-        </tbody>
-      </table>
-      <h2 class="shift">スタッフ別・${halfLabel} 合計</h2>
-      <table class="shift-totals">
-        <thead>
-          <tr>
-            <th style="text-align:left">名前</th>
-            <th>勤務時間</th>
-            <th>深夜勤務</th>
-            <th>総勤務時間</th>
-            <th>出勤日</th>
-            <th>休日</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${staffTotals.map((s) => `<tr>
-            <td style="font-size:16px;font-weight:800">${esc2(s.name)}</td>
-            <td class="num">${(s.total - s.night).toFixed(1)} 時間</td>
-            <td class="num" style="${s.night > 0 ? 'color:#a37800;font-weight:700' : 'color:#999'}">${s.night.toFixed(1)} 時間</td>
-            <td class="num" style="color:#1e6f3e;font-weight:800;font-size:16px">${s.total.toFixed(1)} 時間</td>
-            <td class="num">${s.days} 日</td>
-            <td class="num">${s.rest} 日</td>
-          </tr>`).join("")}
-        </tbody>
-      </table>
-      <div class="foot">深夜勤務時間 = 22:00〜翌5:00 の重なり / 休日 = 期間内日数 − 出勤日数</div>
-      `}
+      <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+      <body class="cal-body">
+      <div class="cal-wrap">
+        <div class="no-print" style="margin-bottom:16px;">
+          <button class="cal-download-btn" onclick="savePNG()">📷 画像(PNG)で保存</button>
+          <button class="cal-download-btn print" onclick="window.print()">🖨 PDFとして保存 / 印刷</button>
+          <span style="font-size:12px;color:#666;margin-left:8px;">PNG画像でメール送付やチャットでシェアできます</span>
+        </div>
+        <div id="cal-content">
+          <h1 class="cal">📅 確定シフト</h1>
+          <div class="cal-period">${year}年 ${month + 1}月 ${halfLabel}</div>
+          ${staffOrder.length === 0 ? '<div style="padding:60px;color:#888;text-align:center;font-size:18px">この期間のシフトはありません</div>' : `
+          <div class="cal-grid">
+            ${dowLabelsJP.map((d, i) => `<div class="cal-dow-header ${i === 0 ? 'sun' : i === 6 ? 'sat' : ''}">${d}</div>`).join("")}
+            ${cellsArr.map((dk) => {
+              if (!dk) return '<div class="cal-cell empty"></div>';
+              const [y, m, d] = dk.split("-").map(Number);
+              const dow = new Date(y, m - 1, d).getDay();
+              const isTodayCell = dk === todayKey2;
+              const cellClass = isTodayCell ? "today" : (dow === 0 ? "sun" : dow === 6 ? "sat" : "");
+              const dateClass = dow === 0 ? "sun" : dow === 6 ? "sat" : "";
+              const dayRows = (byDate[dk] || []).slice().sort((a, b) => (a.start || "").localeCompare(b.start || ""));
+              const entries = dayRows.filter((e) => e.start || e.end);
+              return `<div class="cal-cell ${cellClass}">
+                <div class="cal-date ${dateClass}">${d}</div>
+                ${entries.length === 0 ? '<div class="cal-rest">休</div>' : entries.map((e) => `
+                  <div class="cal-entry">
+                    <div class="cal-entry-name">${esc2(e.staffName)}</div>
+                    <div class="cal-entry-time">${e.start}-${e.end}</div>
+                  </div>
+                `).join("")}
+              </div>`;
+            }).join("")}
+          </div>
+          <h2 class="cal">📊 スタッフ別・${halfLabel} 合計</h2>
+          <table class="cal-totals">
+            <thead>
+              <tr>
+                <th>名前</th>
+                <th>勤務時間</th>
+                <th>深夜勤務</th>
+                <th>総勤務時間</th>
+                <th>出勤日</th>
+                <th>休日</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${staffTotals.map((s) => `<tr>
+                <td style="font-size:18px;font-weight:800">${esc2(s.name)}</td>
+                <td class="num">${(s.total - s.night).toFixed(1)} 時間</td>
+                <td class="num" style="${s.night > 0 ? 'color:#a37800' : 'color:#bbb'}">${s.night.toFixed(1)} 時間</td>
+                <td class="num" style="color:#1e6f3e;font-size:17px">${s.total.toFixed(1)} 時間</td>
+                <td class="num">${s.days} 日</td>
+                <td class="num">${s.rest} 日</td>
+              </tr>`).join("")}
+            </tbody>
+          </table>
+          <div class="cal-foot">深夜勤務時間 = 22:00〜翌5:00 の重なり / 休日 = 期間内日数 − 出勤日数</div>
+          `}
+        </div>
+      </div>
+      <script>
+        function savePNG() {
+          var target = document.getElementById("cal-content");
+          if (!window.html2canvas) { alert("html2canvas の読み込みに失敗しました。ネット接続を確認してください。"); return; }
+          window.html2canvas(target, { backgroundColor: "#f5f3ee", scale: 2 }).then(function (canvas) {
+            var link = document.createElement("a");
+            link.download = "確定シフト_${year}-${String(month + 1).padStart(2, "0")}_${halfLabel}.png";
+            link.href = canvas.toDataURL("image/png");
+            link.click();
+          }).catch(function (e) { alert("画像生成失敗: " + (e && e.message)); });
+        }
+      </script>
+      </body>
     `;
-    openReportPrint(`確定シフト ${year}-${String(month + 1).padStart(2, "0")} ${halfLabel}`, html);
+    // カレンダー出力は独自の window に直接書き込む (html2canvas用の<script>をちゃんと動かすため)
+    const w = window.open("", "_blank", "width=1200,height=1600");
+    if (!w) { alert("ブラウザがポップアップをブロックしています。ポップアップ許可してください。"); return; }
+    const titleStr = `確定シフト ${year}-${String(month + 1).padStart(2, "0")} ${halfLabel}`;
+    const fontLink = '<link href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;500;700;800&family=JetBrains+Mono:wght@500;700;800&display=swap" rel="stylesheet">';
+    w.document.write(`<!DOCTYPE html><html lang="ja"><head><meta charset="UTF-8"><title>${titleStr}</title>${fontLink}</head>${html}</html>`);
+    w.document.close();
   };
   const exportShiftCSV = (halfKey) => {
     const { dates, staffOrder } = buildShiftMatrix(halfKey);
