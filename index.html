@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- BUILD: 2026-12-06T15:38:42+09:00 -->
+<!-- BUILD: 2026-12-06T15:43:39+09:00 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>トレぴ店舗管理システム</title>
@@ -45,7 +45,7 @@
   // ============================================================
   // BUILD_TIME — 新しい HTML をビルドするたび書き換わる
   // ============================================================
-  var BUILD_TIME = "2026-12-06T15:38:42+09:00";
+  var BUILD_TIME = "2026-12-06T15:43:39+09:00";
   window.__APP_BUILD_TIME = BUILD_TIME;
 
   // 【セーフティ】排出済切替は毎起動 OFF から始める(お客様の前で開いた時に誤って ON のままにならないよう)
@@ -7675,6 +7675,13 @@ function OripaEditCard({ oripa, fullLog, expanded, onToggle, updateOripa, delete
           <div style={{ fontSize: 11, color: C.muted }}>
             {yen(oripa.price)} / 回 ・ {oripa.tiers.length}種のあたり{rate ? ` ・ ${rate}%` : ""}
           </div>
+          {Number(oripa.totalSlots) > 0 && (
+            <div style={{ fontSize: 11, marginTop: 3, display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap" }}>
+              <span style={{ color: C.muted }}>残り口数</span>
+              <span style={{ fontFamily: FONT_MONO, fontWeight: 800, fontSize: 14, color: C.gold }}>{box.remainingSlots}口</span>
+              <span style={{ color: C.muted, fontSize: 10 }}>/ {oripa.totalSlots}口中</span>
+            </div>
+          )}
           {oripa.createdAt && (
             <div style={{ fontSize: 10, color: C.muted, fontFamily: FONT_MONO, marginTop: 2 }}>
               作成 {(() => {
