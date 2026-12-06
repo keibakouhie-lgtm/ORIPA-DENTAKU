@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- BUILD: 2026-12-07T00:29:33+09:00 -->
+<!-- BUILD: 2026-12-07T00:38:02+09:00 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>トレぴ店舗管理システム</title>
@@ -45,7 +45,7 @@
   // ============================================================
   // BUILD_TIME — 新しい HTML をビルドするたび書き換わる
   // ============================================================
-  var BUILD_TIME = "2026-12-07T00:29:33+09:00";
+  var BUILD_TIME = "2026-12-07T00:38:02+09:00";
   window.__APP_BUILD_TIME = BUILD_TIME;
 
   // 【セーフティ】排出済切替は毎起動 OFF から始める(お客様の前で開いた時に誤って ON のままにならないよう)
@@ -8997,6 +8997,143 @@ function ConfirmedShiftView({ confirmedShifts }) {
     });
   }, [byDate, year, month, daysInMonth]);
 
+  // 【PDF/CSV出力】前半(1-15日) または 後半(16-末) のシフト表を出力
+  const buildShiftMatrix = (halfKey) => {
+    // halfKey: "first" (1-15) or "second" (16-末)
+    const startD = halfKey === "first" ? 1 : 16;
+    const endD = halfKey === "first" ? Math.min(15, daysInMonth) : daysInMonth;
+    const dates = [];
+    for (let d = startD; d <= endD; d++) {
+      dates.push(`${year}-${String(month + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`);
+    }
+    // 対象期間に出勤したスタッフを集める (出現順)
+    const staffOrder = [];
+    const staffSeen = new Set();
+    dates.forEach((dk) => {
+      (byDate[dk] || []).forEach((e) => {
+        if (!staffSeen.has(e.staffName)) {
+          staffSeen.add(e.staffName);
+          staffOrder.push(e.staffName);
+        }
+      });
+    });
+    return { dates, staffOrder };
+  };
+  const exportShiftPDF = (halfKey) => {
+    const { dates, staffOrder } = buildShiftMatrix(halfKey);
+    const halfLabel = halfKey === "first" ? "前半(1-15日)" : `後半(16-${daysInMonth}日)`;
+    const dowLabelsJP = ["日", "月", "火", "水", "木", "金", "土"];
+    const esc2 = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    // 各セル: "HH:MM-HH:MM" が複数ある場合は改行
+    const cellFor = (dk, staffName) => {
+      const slots = (byDate[dk] || []).filter((e) => e.staffName === staffName && (e.start || e.end));
+      if (slots.length === 0) return "";
+      return slots.map((s) => `${s.start}-${s.end}`).join("<br/>");
+    };
+    // スタッフ合計
+    const staffTotals = staffOrder.map((name) => {
+      let total = 0, night = 0, days = 0;
+      dates.forEach((dk) => {
+        (byDate[dk] || []).filter((e) => e.staffName === name).forEach((e) => {
+          if (!e.start || !e.end) return;
+          days += 1;
+          const [sh, sm] = e.start.split(":").map(Number);
+          const [eh, em] = e.end.split(":").map(Number);
+          let s = sh + sm / 60; let eHour = eh + em / 60;
+          if (eHour <= s) eHour += 24;
+          total += (eHour - s);
+          const windows = [[-2, 5], [22, 29], [46, 53]];
+          for (const [ns, ne] of windows) {
+            night += Math.max(0, Math.min(eHour, ne) - Math.max(s, ns));
+          }
+        });
+      });
+      return { name, total, night, days, rest: dates.length - days };
+    });
+    const html = `
+      <h1>確定シフト ${year}年${month + 1}月 ${halfLabel}</h1>
+      <div class="meta">出力日: ${new Date().toLocaleString("ja-JP")}</div>
+      ${staffOrder.length === 0 ? '<div style="padding:20px;color:#888">この期間のシフトはありません</div>' : `
+      <table>
+        <thead>
+          <tr>
+            <th style="width:50px">日</th>
+            <th style="width:30px">曜</th>
+            ${staffOrder.map((n) => `<th>${esc2(n)}</th>`).join("")}
+          </tr>
+        </thead>
+        <tbody>
+          ${dates.map((dk) => {
+            const [y, m, d] = dk.split("-").map(Number);
+            const dow = new Date(y, m - 1, d).getDay();
+            const dowColor = dow === 0 ? "color:#c0392b" : dow === 6 ? "color:#2874a6" : "";
+            return `<tr><td class="num" style="${dowColor}"><b>${d}</b></td><td style="text-align:center;${dowColor}">${dowLabelsJP[dow]}</td>${staffOrder.map((n) => {
+              const c = cellFor(dk, n);
+              return `<td style="text-align:center;font-family:JetBrains Mono,monospace;font-size:11px">${c}</td>`;
+            }).join("")}</tr>`;
+          }).join("")}
+        </tbody>
+      </table>
+      <h2>スタッフ別・${halfLabel} 合計</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>名前</th>
+            <th class="num">勤務時間</th>
+            <th class="num">深夜勤務時間</th>
+            <th class="num">総勤務時間</th>
+            <th class="num">出勤日</th>
+            <th class="num">休日</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${staffTotals.map((s) => `<tr>
+            <td><b>${esc2(s.name)}</b></td>
+            <td class="num">${(s.total - s.night).toFixed(1)} 時間</td>
+            <td class="num">${s.night.toFixed(1)} 時間</td>
+            <td class="num" style="color:#1e6f3e;font-weight:700">${s.total.toFixed(1)} 時間</td>
+            <td class="num">${s.days} 日</td>
+            <td class="num">${s.rest} 日</td>
+          </tr>`).join("")}
+        </tbody>
+      </table>
+      <div class="foot">深夜勤務時間 = 22:00〜翌5:00 の重なり / 休日 = 期間内日数 − 出勤日数</div>
+      `}
+    `;
+    openReportPrint(`確定シフト ${year}-${String(month + 1).padStart(2, "0")} ${halfLabel}`, html);
+  };
+  const exportShiftCSV = (halfKey) => {
+    const { dates, staffOrder } = buildShiftMatrix(halfKey);
+    const halfLabel = halfKey === "first" ? "前半" : "後半";
+    const dowLabelsJP = ["日", "月", "火", "水", "木", "金", "土"];
+    const esc2 = (v) => {
+      const s = String(v == null ? "" : v);
+      if (/[",\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
+      return s;
+    };
+    const header = ["日", "曜", ...staffOrder];
+    const lines = [header.map(esc2).join(",")];
+    dates.forEach((dk) => {
+      const [y, m, d] = dk.split("-").map(Number);
+      const dow = new Date(y, m - 1, d).getDay();
+      const cells = staffOrder.map((n) => {
+        const slots = (byDate[dk] || []).filter((e) => e.staffName === n && (e.start || e.end));
+        return slots.map((s) => `${s.start}-${s.end}`).join(" / ");
+      });
+      lines.push([d, dowLabelsJP[dow], ...cells].map(esc2).join(","));
+    });
+    const csv = "﻿" + lines.join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `確定シフト_${year}-${String(month + 1).padStart(2, "0")}_${halfLabel}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="rounded-xl p-3 flex flex-col gap-3" style={{ background: C.surface, border: `1px solid ${C.line}` }}>
       {/* 月ナビ */}
@@ -9010,8 +9147,18 @@ function ConfirmedShiftView({ confirmedShifts }) {
         </div>
         <button onClick={goNext} className="press rounded-lg px-3 py-2" style={{ background: C.surfaceAlt, color: C.paper, fontWeight: 700 }}>▶</button>
       </div>
-      <div className="flex justify-center">
+      <div className="flex justify-center flex-wrap gap-1.5">
         <button onClick={goToday} className="press rounded-md px-3 py-1" style={{ border: `1px solid ${C.gold}`, color: C.gold, fontSize: 11, fontWeight: 700 }}>今月に戻る</button>
+      </div>
+      {/* PDF/CSV出力 (前半 / 後半) */}
+      <div className="rounded-lg p-2.5 flex flex-col gap-1.5" style={{ background: C.surfaceAlt, border: `1px solid ${C.line}` }}>
+        <div style={{ fontSize: 11, color: C.muted, fontWeight: 700, textAlign: "center" }}>📄 シフト表出力</div>
+        <div className="grid grid-cols-2 gap-1.5">
+          <button onClick={() => exportShiftPDF("first")} className="press rounded-md py-1.5" style={{ background: C.gold, color: C.ink, fontSize: 11, fontWeight: 700, border: "none" }}>前半 PDF</button>
+          <button onClick={() => exportShiftPDF("second")} className="press rounded-md py-1.5" style={{ background: C.gold, color: C.ink, fontSize: 11, fontWeight: 700, border: "none" }}>後半 PDF</button>
+          <button onClick={() => exportShiftCSV("first")} className="press rounded-md py-1.5" style={{ background: C.mint, color: C.ink, fontSize: 11, fontWeight: 700, border: "none" }}>前半 CSV</button>
+          <button onClick={() => exportShiftCSV("second")} className="press rounded-md py-1.5" style={{ background: C.mint, color: C.ink, fontSize: 11, fontWeight: 700, border: "none" }}>後半 CSV</button>
+        </div>
       </div>
 
       {!hasAny && (
