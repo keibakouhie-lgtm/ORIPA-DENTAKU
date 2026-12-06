@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- BUILD: 2026-12-06T12:27:24+09:00 -->
+<!-- BUILD: 2026-12-06T12:29:58+09:00 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>トレぴ店舗管理システム</title>
@@ -45,7 +45,7 @@
   // ============================================================
   // BUILD_TIME — 新しい HTML をビルドするたび書き換わる
   // ============================================================
-  var BUILD_TIME = "2026-12-06T12:27:24+09:00";
+  var BUILD_TIME = "2026-12-06T12:29:58+09:00";
   window.__APP_BUILD_TIME = BUILD_TIME;
 
   // ============================================================
@@ -8663,6 +8663,7 @@ function ConfirmedShiftView({ confirmedShifts }) {
   const today = todayKey();
   const [year, setYear] = useState(() => new Date().getFullYear());
   const [month, setMonth] = useState(() => new Date().getMonth()); // 0=1月
+  const [expandedDate, setExpandedDate] = useState(null); // 詳細展開中の日付
 
   // 全エントリを日付でマップ化(複数の periodStart を1つに統合)
   const byDate = useMemo(() => {
@@ -8772,14 +8773,16 @@ function ConfirmedShiftView({ confirmedShifts }) {
             const isSat = dow === 6;
             const isSun = dow === 0;
             const isToday = dateKey === today;
+            const isExpanded = expandedDate === dateKey;
             const rows = byDate[dateKey] || [];
             return (
-              <div
+              <button
                 key={dateKey}
-                className="rounded-lg p-2 flex flex-col gap-1.5"
+                onClick={() => setExpandedDate(isExpanded ? null : dateKey)}
+                className="press rounded-lg p-2 flex flex-col gap-1.5 text-left"
                 style={{
-                  background: isToday ? "rgba(232,185,75,0.14)" : C.surfaceAlt,
-                  border: isToday ? `2px solid ${C.gold}` : `1px solid ${C.line}`,
+                  background: isExpanded ? C.surfaceAlt2 : (isToday ? "rgba(232,185,75,0.14)" : C.surfaceAlt),
+                  border: `${isExpanded || isToday ? 2 : 1}px solid ${isExpanded ? C.gold : (isToday ? C.gold : C.line)}`,
                   minHeight: 180,
                 }}
               >
@@ -8797,11 +8800,75 @@ function ConfirmedShiftView({ confirmedShifts }) {
                 {rows.length > 5 && (
                   <div style={{ fontSize: 11, color: C.gold, textAlign: "center", fontWeight: 700 }}>+{rows.length - 5}</div>
                 )}
-              </div>
+              </button>
             );
           })}
         </div>
       </div>
+
+      {/* 展開された日の詳細 (タップで全スタッフを見やすく表示) */}
+      {expandedDate && (() => {
+        const [ey, em, ed] = expandedDate.split("-").map(Number);
+        const dt = new Date(ey, em - 1, ed);
+        const dowIdx = dt.getDay();
+        const rows = (byDate[expandedDate] || []).slice().sort((a, b) => (a.start || "").localeCompare(b.start || ""));
+        let totalHours = 0;
+        rows.forEach((e) => {
+          if (e.start && e.end) {
+            const [sh, sm] = e.start.split(":").map(Number);
+            const [eh, em2] = e.end.split(":").map(Number);
+            const h = (eh + em2 / 60) - (sh + sm / 60);
+            if (h > 0) totalHours += h;
+          }
+        });
+        return (
+          <div className="rounded-xl p-3 flex flex-col gap-2" style={{ background: C.surface, border: `2px solid ${C.gold}` }}>
+            <div className="flex items-center justify-between">
+              <div>
+                <span style={{ fontFamily: FONT_DISPLAY, fontWeight: 700, fontSize: 18, color: dowIdx === 0 ? C.coral : dowIdx === 6 ? "#4A90C2" : C.paper }}>
+                  {em}/{ed}({dowLabels[dowIdx]})
+                </span>
+                <span style={{ fontSize: 11, color: C.muted, marginLeft: 8 }}>
+                  {rows.length}名 / 延べ {totalHours.toFixed(1)}時間
+                </span>
+              </div>
+              <button onClick={() => setExpandedDate(null)} className="press rounded-md px-3 py-1" style={{ border: `1px solid ${C.line}`, color: C.muted, fontSize: 11, fontWeight: 700 }}>閉じる</button>
+            </div>
+            {rows.length === 0 ? (
+              <div style={{ fontSize: 13, color: C.muted, textAlign: "center", padding: "16px 0" }}>この日の確定シフトはありません</div>
+            ) : (
+              <div className="flex flex-col gap-2">
+                {rows.map((e, idx) => {
+                  let hours = 0;
+                  if (e.start && e.end) {
+                    const [sh, sm] = e.start.split(":").map(Number);
+                    const [eh, em2] = e.end.split(":").map(Number);
+                    hours = Math.max(0, (eh + em2 / 60) - (sh + sm / 60));
+                  }
+                  return (
+                    <div key={idx} className="rounded-lg p-3 flex items-center justify-between gap-2" style={{ background: C.surfaceAlt, borderLeft: `4px solid ${C.gold}` }}>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: 16, fontWeight: 700, lineHeight: 1.2, wordBreak: "break-all" }}>{e.staffName}</div>
+                        {e.note && <div style={{ fontSize: 11, color: C.muted, marginTop: 4 }}>📝 {e.note}</div>}
+                      </div>
+                      <div style={{ textAlign: "right" }}>
+                        <div style={{ fontSize: 15, color: C.gold, fontFamily: FONT_MONO, fontWeight: 800 }}>
+                          {e.start} - {e.end}
+                        </div>
+                        {hours > 0 && (
+                          <div style={{ fontSize: 10, color: C.muted, fontFamily: FONT_MONO, marginTop: 2 }}>
+                            {hours.toFixed(1)}h
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* スタッフ別・月合計 */}
       {monthStaffStats.length > 0 && (
