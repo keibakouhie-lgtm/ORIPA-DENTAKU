@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- BUILD: 2026-12-07T01:05:30+09:00 -->
+<!-- BUILD: 2026-12-08T21:21:37+09:00 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>トレぴ店舗管理システム</title>
@@ -45,7 +45,7 @@
   // ============================================================
   // BUILD_TIME — 新しい HTML をビルドするたび書き換わる
   // ============================================================
-  var BUILD_TIME = "2026-12-07T01:05:30+09:00";
+  var BUILD_TIME = "2026-12-08T21:21:37+09:00";
   window.__APP_BUILD_TIME = BUILD_TIME;
 
   // 【セーフティ】排出済切替は毎起動 OFF から始める(お客様の前で開いた時に誤って ON のままにならないよう)
@@ -2666,42 +2666,9 @@ function OripaCalculator() {
   const saveShiftRequests = (list) => { setShiftRequests(list); window.storage.set("oripa:shiftRequests", JSON.stringify(list), true).catch(() => {}); };
   const saveConfirmedShifts = (list) => { setConfirmedShifts(list); window.storage.set("oripa:confirmedShifts", JSON.stringify(list), true).catch(() => {}); };
 
-  // 【マイグレーション】: 既存の shift 希望提出を全て確定シフトに自動反映する(一度だけ)。
-  // 自動反映機能が追加される前の旧データを救済するため。
-  const shiftMigratedRef = useRef(false);
-  useEffect(() => {
-    if (shiftMigratedRef.current) return;
-    if (shiftRequests.length === 0) return;
-    shiftMigratedRef.current = true;
-    let next = [...confirmedShifts];
-    let changed = false;
-    for (const req of shiftRequests) {
-      const period = req.periodStart;
-      const existing = next.find((c) => c.periodStart === period);
-      const existingEntries = existing ? existing.entries : [];
-      const missing = (req.entries || [])
-        .filter((e) => e && (e.start || e.end))
-        .filter((e) => !existingEntries.some((ce) => ce.staffId === req.staffId && ce.date === e.date))
-        .map((e) => ({
-          staffId: req.staffId,
-          staffName: req.staffName,
-          date: e.date,
-          start: e.start || "",
-          end: e.end || "",
-          note: e.note || "",
-        }));
-      if (missing.length === 0) continue;
-      changed = true;
-      if (existing) {
-        next = next.map((c) => c.periodStart === period
-          ? { ...c, entries: [...c.entries, ...missing], publishedAt: Date.now() }
-          : c);
-      } else {
-        next = [...next, { id: uid(), periodStart: period, entries: missing, publishedAt: Date.now() }];
-      }
-    }
-    if (changed) saveConfirmedShifts(next);
-  }, [shiftRequests, confirmedShifts]);
+    // 【旧マイグレーション削除 2026-12-08】: 以前 shiftRequests → confirmedShifts を自動反映する
+  // useEffect があったが、ページを開き直すたびに削除済みシフトが復活してしまうバグがあったため撤去。
+  // 既存データは既に移行済み。新規シフト希望はマネージャが明示的に「確定」ボタンで反映する。
   const saveTimePunches = (list) => { setTimePunches(list); window.storage.set("oripa:timePunches", JSON.stringify(list), true).catch(() => {}); };
   const saveStoreGeo = (obj) => { setStoreGeo(obj); window.storage.set("oripa:storeGeo", JSON.stringify(obj), true).catch(() => {}); };
 
