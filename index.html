@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- BUILD: 2026-12-11T00:36:03+09:00 -->
+<!-- BUILD: 2026-12-11T00:44:49+09:00 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>トレぴ店舗管理システム</title>
@@ -45,7 +45,7 @@
   // ============================================================
   // BUILD_TIME — 新しい HTML をビルドするたび書き換わる
   // ============================================================
-  var BUILD_TIME = "2026-12-11T00:36:03+09:00";
+  var BUILD_TIME = "2026-12-11T00:44:49+09:00";
   window.__APP_BUILD_TIME = BUILD_TIME;
 
   // 【セーフティ】排出済切替は毎起動 OFF から始める(お客様の前で開いた時に誤って ON のままにならないよう)
@@ -5183,33 +5183,56 @@ function SessionCard({ session, oripa, fullLog, staff = [], onDraw, onWin, onHaz
               <StatBlock label={isPre ? "初期チャージ" : "支払い合計"} value={yen(spent)} color={C.coral} />
               <StatBlock label={isPre ? "獲得金額" : "獲得景品総額"} value={yen(totals.totalPayout)} color={C.mint} />
             </div>
-            {/* 本日の収支(現金のみ):持ち帰りは含めない */}
-            <div className="rounded-xl px-4 py-2 flex items-center justify-between" style={{ background: C.surfaceAlt, border: `1px dashed ${C.line}` }}>
-              <div style={{ display: "flex", flexDirection: "column" }}>
-                <span style={{ fontSize: 12, color: C.muted, fontWeight: 700 }}>本日の収支(現金のみ)</span>
-                <span style={{ fontSize: 9, color: C.muted }}>投げの分だけカウント</span>
-              </div>
-              <span style={{ fontFamily: FONT_MONO, fontSize: 18, fontWeight: 700, color: cashColor }}>
-                {cashNet >= 0 ? "+" : ""}{yen(cashNet)}
-              </span>
-            </div>
-            {totals.cardPayout > 0 && (
-              <div className="rounded-xl px-4 py-2 flex items-center justify-between" style={{ background: C.surfaceAlt, border: `1px dashed ${C.line}` }}>
-                <span style={{ fontSize: 12, color: C.muted, fontWeight: 700 }}>🏠 持ち帰り景品総額</span>
-                <span style={{ fontFamily: FONT_MONO, fontSize: 18, fontWeight: 700, color: C.gold }}>+{yen(totals.cardPayout)}</span>
-              </div>
+            {isPre ? (
+              /* 先払い: 本日の収支 = 獲得 − チャージ消費 (= totals.diff) のみ */
+              (() => {
+                const preNet = totals.totalPayout - totals.totalSpent;
+                const preColor = preNet > 0 ? C.mint : preNet < 0 ? C.coral : C.paper;
+                const preBg = preNet > 0 ? "rgba(111,207,143,0.10)" : preNet < 0 ? "rgba(226,105,79,0.10)" : C.surfaceAlt;
+                return (
+                  <div className="rounded-xl px-4 py-3 flex items-center justify-between" style={{ background: preBg, border: `1px solid ${preColor === C.paper ? C.line : preColor}` }}>
+                    <div className="flex items-center gap-2">
+                      {preNet > 0 && <TrendingUp size={18} color={preColor} />}
+                      {preNet < 0 && <TrendingDown size={18} color={preColor} />}
+                      <span style={{ fontSize: 13, color: C.muted, fontWeight: 700 }}>本日の収支</span>
+                    </div>
+                    <span style={{ fontFamily: FONT_MONO, fontSize: 24, fontWeight: 800, color: preColor, letterSpacing: -0.5 }}>
+                      {preNet >= 0 ? "+" : ""}{yen(preNet)}
+                    </span>
+                  </div>
+                );
+              })()
+            ) : (
+              <>
+                {/* 本日の収支(現金のみ):持ち帰りは含めない */}
+                <div className="rounded-xl px-4 py-2 flex items-center justify-between" style={{ background: C.surfaceAlt, border: `1px dashed ${C.line}` }}>
+                  <div style={{ display: "flex", flexDirection: "column" }}>
+                    <span style={{ fontSize: 12, color: C.muted, fontWeight: 700 }}>本日の収支(現金のみ)</span>
+                    <span style={{ fontSize: 9, color: C.muted }}>投げの分だけカウント</span>
+                  </div>
+                  <span style={{ fontFamily: FONT_MONO, fontSize: 18, fontWeight: 700, color: cashColor }}>
+                    {cashNet >= 0 ? "+" : ""}{yen(cashNet)}
+                  </span>
+                </div>
+                {totals.cardPayout > 0 && (
+                  <div className="rounded-xl px-4 py-2 flex items-center justify-between" style={{ background: C.surfaceAlt, border: `1px dashed ${C.line}` }}>
+                    <span style={{ fontSize: 12, color: C.muted, fontWeight: 700 }}>🏠 持ち帰り景品総額</span>
+                    <span style={{ fontFamily: FONT_MONO, fontSize: 18, fontWeight: 700, color: C.gold }}>+{yen(totals.cardPayout)}</span>
+                  </div>
+                )}
+                {/* 本日の収支+持ち帰り(トータル) */}
+                <div className="rounded-xl px-4 py-3 flex items-center justify-between" style={{ background: totalBg, border: `1px solid ${totalColor === C.paper ? C.line : totalColor}` }}>
+                  <div className="flex items-center gap-2">
+                    {totalNet > 0 && <TrendingUp size={18} color={totalColor} />}
+                    {totalNet < 0 && <TrendingDown size={18} color={totalColor} />}
+                    <span style={{ fontSize: 13, color: C.muted, fontWeight: 700 }}>本日の収支+持ち帰り</span>
+                  </div>
+                  <span style={{ fontFamily: FONT_MONO, fontSize: 24, fontWeight: 800, color: totalColor, letterSpacing: -0.5 }}>
+                    {totalNet >= 0 ? "+" : ""}{yen(totalNet)}
+                  </span>
+                </div>
+              </>
             )}
-            {/* 本日の収支+持ち帰り(トータル) */}
-            <div className="rounded-xl px-4 py-3 flex items-center justify-between" style={{ background: totalBg, border: `1px solid ${totalColor === C.paper ? C.line : totalColor}` }}>
-              <div className="flex items-center gap-2">
-                {totalNet > 0 && <TrendingUp size={18} color={totalColor} />}
-                {totalNet < 0 && <TrendingDown size={18} color={totalColor} />}
-                <span style={{ fontSize: 13, color: C.muted, fontWeight: 700 }}>本日の収支+持ち帰り</span>
-              </div>
-              <span style={{ fontFamily: FONT_MONO, fontSize: 24, fontWeight: 800, color: totalColor, letterSpacing: -0.5 }}>
-                {totalNet >= 0 ? "+" : ""}{yen(totalNet)}
-              </span>
-            </div>
             {!isPre && (
               <div className="flex justify-between items-center">
                 <span style={{ fontSize: 12, color: C.muted }}>回収率</span>
