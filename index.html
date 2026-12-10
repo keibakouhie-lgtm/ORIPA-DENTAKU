@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- BUILD: 2026-12-11T00:51:57+09:00 -->
+<!-- BUILD: 2026-12-11T00:52:48+09:00 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>トレぴ店舗管理システム</title>
@@ -45,7 +45,7 @@
   // ============================================================
   // BUILD_TIME — 新しい HTML をビルドするたび書き換わる
   // ============================================================
-  var BUILD_TIME = "2026-12-11T00:51:57+09:00";
+  var BUILD_TIME = "2026-12-11T00:52:48+09:00";
   window.__APP_BUILD_TIME = BUILD_TIME;
 
   // 【セーフティ】排出済切替は毎起動 OFF から始める(お客様の前で開いた時に誤って ON のままにならないよう)
@@ -4896,6 +4896,16 @@ function PrepaidCalcPanel({ oripa, currentPrepaid, totalSpent, cashPayout, cardP
         <div style={{ fontSize: 10, color: C.muted, fontFamily: FONT_MONO, textAlign: "right", marginTop: 4 }}>
           初期{yen(currentPrepaid)} − 売{yen(totalSpent)} + 現{yen(cashPayout)} − 持{yen(cardPayout)}
         </div>
+        {chargeBalance > 0 && (
+          <div style={{ fontSize: 11, color: C.mint, fontWeight: 700, textAlign: "center", marginTop: 6, paddingTop: 6, borderTop: `1px dashed ${C.line}` }}>
+            🔔 終了時、残高 {yen(chargeBalance)} をお客様に払い出し
+          </div>
+        )}
+        {chargeBalance < 0 && (
+          <div style={{ fontSize: 11, color: C.coral, fontWeight: 700, textAlign: "center", marginTop: 6, paddingTop: 6, borderTop: `1px dashed ${C.line}` }}>
+            ⚠ チャージ不足 {yen(Math.abs(chargeBalance))} 追加入金必要
+          </div>
+        )}
       </div>
 
       {/* 初期チャージ 訂正モード */}
