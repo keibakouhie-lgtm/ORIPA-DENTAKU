@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- BUILD: 2026-12-08T21:21:37+09:00 -->
+<!-- BUILD: 2026-12-11T00:36:03+09:00 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>トレぴ店舗管理システム</title>
@@ -45,7 +45,7 @@
   // ============================================================
   // BUILD_TIME — 新しい HTML をビルドするたび書き換わる
   // ============================================================
-  var BUILD_TIME = "2026-12-08T21:21:37+09:00";
+  var BUILD_TIME = "2026-12-11T00:36:03+09:00";
   window.__APP_BUILD_TIME = BUILD_TIME;
 
   // 【セーフティ】排出済切替は毎起動 OFF から始める(お客様の前で開いた時に誤って ON のままにならないよう)
@@ -4832,11 +4832,16 @@ function RankGroupedPicker({ tiers, onPick, isForeign = false, consumedIds = nul
   );
 }
 
-// 先払い専用: 支払い済み金額を追加入力するパネル
-function PrepaidCalcPanel({ oripa, currentPrepaid, onAdd, onSet }) {
+// 先払い専用: チャージ金額(残高)を管理するパネル
+// 残高 = 初期チャージ − 売上(口数×単価) + 獲得(当たり+保証)
+function PrepaidCalcPanel({ oripa, currentPrepaid, totalSpent, totalPayout, onAdd, onSet }) {
   const [input, setInput] = useState("");
   const [editMode, setEditMode] = useState(false);
   const [editValue, setEditValue] = useState("");
+
+  // チャージ残高 = 初期チャージ - 使った金額 + もらった金額(当たり+保証)
+  const chargeBalance = (Number(currentPrepaid) || 0) - (Number(totalSpent) || 0) + (Number(totalPayout) || 0);
+  const balanceColor = chargeBalance >= 0 ? C.mint : C.coral;
 
   const handleAdd = () => {
     const n = Number(String(input).replace(/[^\d.-]/g, ""));
@@ -4862,25 +4867,38 @@ function PrepaidCalcPanel({ oripa, currentPrepaid, onAdd, onSet }) {
     setEditValue("");
   };
   const handleReset = () => {
-    if (!confirm("支払い済み金額をリセット(0に)しますか?")) return;
+    if (!confirm("初期チャージ金額をリセット(0に)しますか?")) return;
     onSet(0);
   };
 
   return (
     <div className="rounded-xl p-3 flex flex-col gap-2" style={{ background: C.surface, border: `1px solid ${C.gold}` }}>
       <div className="flex items-center justify-between">
-        <span style={{ fontSize: 12, fontWeight: 700, color: C.gold }}>💰 支払い金額(先払い)</span>
+        <span style={{ fontSize: 12, fontWeight: 700, color: C.gold }}>💳 チャージ金額(先払い)</span>
         {!editMode && (
           <button onClick={beginEdit} className="press rounded-md px-2 py-0.5" style={{ border: `1px solid ${C.gold}`, color: C.gold, fontSize: 10, fontWeight: 700 }}>
-            訂正(直接編集)
+            初期チャージを訂正
           </button>
         )}
       </div>
 
-      {/* 現在の金額 または 直接編集 */}
-      {editMode ? (
+      {/* チャージ残高 (大きく表示) */}
+      <div className="rounded-lg px-3 py-3" style={{ background: C.surfaceAlt, border: `2px solid ${balanceColor}` }}>
+        <div className="flex items-center justify-between">
+          <span style={{ fontSize: 13, color: C.paper, fontWeight: 700 }}>💳 チャージ残高</span>
+          <span style={{ fontFamily: FONT_MONO, fontSize: 24, fontWeight: 800, color: balanceColor, letterSpacing: -0.5 }}>
+            {yen(chargeBalance)}
+          </span>
+        </div>
+        <div style={{ fontSize: 10, color: C.muted, fontFamily: FONT_MONO, textAlign: "right", marginTop: 4 }}>
+          初期{yen(currentPrepaid)} − 売{yen(totalSpent)} + 獲{yen(totalPayout)}
+        </div>
+      </div>
+
+      {/* 初期チャージ 訂正モード */}
+      {editMode && (
         <div className="flex gap-2 items-center rounded-lg p-2" style={{ background: C.surfaceAlt, border: `1px solid ${C.gold}` }}>
-          <span style={{ fontSize: 11, color: C.muted }}>正しい金額に直接書き換え:</span>
+          <span style={{ fontSize: 11, color: C.muted }}>初期チャージを書き換え:</span>
           <input
             type="number"
             inputMode="numeric"
@@ -4895,11 +4913,6 @@ function PrepaidCalcPanel({ oripa, currentPrepaid, onAdd, onSet }) {
           <button onClick={() => { setEditMode(false); setEditValue(""); }} className="press rounded-lg px-3 py-1.5" style={{ border: `1px solid ${C.line}`, color: C.muted, fontSize: 12 }}>
             キャンセル
           </button>
-        </div>
-      ) : (
-        <div className="flex items-center justify-between rounded-lg px-3 py-2" style={{ background: C.surfaceAlt }}>
-          <span style={{ fontSize: 11, color: C.muted }}>現在の支払い済み金額</span>
-          <span style={{ fontFamily: FONT_MONO, fontSize: 18, fontWeight: 700, color: C.coral }}>{yen(currentPrepaid)}</span>
         </div>
       )}
 
@@ -4936,7 +4949,7 @@ function PrepaidCalcPanel({ oripa, currentPrepaid, onAdd, onSet }) {
         className="press rounded-lg py-1.5"
         style={{ background: "transparent", border: `1px solid ${C.line}`, color: C.muted, fontSize: 10 }}
       >
-        支払い済み金額をリセット(0に)
+        初期チャージをリセット(0に)
       </button>
     </div>
   );
@@ -5167,7 +5180,7 @@ function SessionCard({ session, oripa, fullLog, staff = [], onDraw, onWin, onHaz
             <div className="grid grid-cols-2 gap-3">
               <StatBlock label="購入口数" value={`${totals.drawCount}口`} />
               <StatBlock label="あたり回数" value={`${totals.winCount}回`} color={C.gold} />
-              <StatBlock label="支払い合計" value={yen(spent)} color={C.coral} />
+              <StatBlock label={isPre ? "初期チャージ" : "支払い合計"} value={yen(spent)} color={C.coral} />
               <StatBlock label={isPre ? "獲得金額" : "獲得景品総額"} value={yen(totals.totalPayout)} color={C.mint} />
             </div>
             {/* 本日の収支(現金のみ):持ち帰りは含めない */}
@@ -5232,6 +5245,8 @@ function SessionCard({ session, oripa, fullLog, staff = [], onDraw, onWin, onHaz
               <PrepaidCalcPanel
                 oripa={oripa}
                 currentPrepaid={spent}
+                totalSpent={totals.totalSpent}
+                totalPayout={totals.totalPayout}
                 onAdd={(amt) => onAddPrepaid && onAddPrepaid(amt)}
                 onSet={(amt) => onSetPrepaid && onSetPrepaid(amt)}
               />
