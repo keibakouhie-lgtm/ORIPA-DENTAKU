@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- BUILD: 2026-12-11T00:44:49+09:00 -->
+<!-- BUILD: 2026-12-11T00:51:57+09:00 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>トレぴ店舗管理システム</title>
@@ -45,7 +45,7 @@
   // ============================================================
   // BUILD_TIME — 新しい HTML をビルドするたび書き換わる
   // ============================================================
-  var BUILD_TIME = "2026-12-11T00:44:49+09:00";
+  var BUILD_TIME = "2026-12-11T00:51:57+09:00";
   window.__APP_BUILD_TIME = BUILD_TIME;
 
   // 【セーフティ】排出済切替は毎起動 OFF から始める(お客様の前で開いた時に誤って ON のままにならないよう)
@@ -4833,14 +4833,17 @@ function RankGroupedPicker({ tiers, onPick, isForeign = false, consumedIds = nul
 }
 
 // 先払い専用: チャージ金額(残高)を管理するパネル
-// 残高 = 初期チャージ − 売上(口数×単価) + 獲得(当たり+保証)
-function PrepaidCalcPanel({ oripa, currentPrepaid, totalSpent, totalPayout, onAdd, onSet }) {
+// 残高 = 初期チャージ − 売上(口数×単価) + 現金払戻(投げ当たり+保証) − 持ち帰りカード価値
+function PrepaidCalcPanel({ oripa, currentPrepaid, totalSpent, cashPayout, cardPayout, onAdd, onSet }) {
   const [input, setInput] = useState("");
   const [editMode, setEditMode] = useState(false);
   const [editValue, setEditValue] = useState("");
 
-  // チャージ残高 = 初期チャージ - 使った金額 + もらった金額(当たり+保証)
-  const chargeBalance = (Number(currentPrepaid) || 0) - (Number(totalSpent) || 0) + (Number(totalPayout) || 0);
+  // チャージ残高 = 初期チャージ - 使った金額 + 現金化した当たり/保証 - 持ち帰り分
+  const chargeBalance = (Number(currentPrepaid) || 0)
+    - (Number(totalSpent) || 0)
+    + (Number(cashPayout) || 0)
+    - (Number(cardPayout) || 0);
   const balanceColor = chargeBalance >= 0 ? C.mint : C.coral;
 
   const handleAdd = () => {
@@ -4891,7 +4894,7 @@ function PrepaidCalcPanel({ oripa, currentPrepaid, totalSpent, totalPayout, onAd
           </span>
         </div>
         <div style={{ fontSize: 10, color: C.muted, fontFamily: FONT_MONO, textAlign: "right", marginTop: 4 }}>
-          初期{yen(currentPrepaid)} − 売{yen(totalSpent)} + 獲{yen(totalPayout)}
+          初期{yen(currentPrepaid)} − 売{yen(totalSpent)} + 現{yen(cashPayout)} − 持{yen(cardPayout)}
         </div>
       </div>
 
@@ -5184,22 +5187,38 @@ function SessionCard({ session, oripa, fullLog, staff = [], onDraw, onWin, onHaz
               <StatBlock label={isPre ? "獲得金額" : "獲得景品総額"} value={yen(totals.totalPayout)} color={C.mint} />
             </div>
             {isPre ? (
-              /* 先払い: 本日の収支 = 獲得 − チャージ消費 (= totals.diff) のみ */
+              /* 先払い: 本日の収支 = 獲得 − チャージ消費、支払額 = 初期チャージ - 残高 */
               (() => {
                 const preNet = totals.totalPayout - totals.totalSpent;
                 const preColor = preNet > 0 ? C.mint : preNet < 0 ? C.coral : C.paper;
                 const preBg = preNet > 0 ? "rgba(111,207,143,0.10)" : preNet < 0 ? "rgba(226,105,79,0.10)" : C.surfaceAlt;
+                // 支払額 = 初期チャージ − チャージ残高
+                //        = 消費(口数×単価) + 持ち帰り − 現金払戻
+                const paidAmount = totals.totalSpent + totals.cardPayout - totals.cashPayout;
                 return (
-                  <div className="rounded-xl px-4 py-3 flex items-center justify-between" style={{ background: preBg, border: `1px solid ${preColor === C.paper ? C.line : preColor}` }}>
-                    <div className="flex items-center gap-2">
-                      {preNet > 0 && <TrendingUp size={18} color={preColor} />}
-                      {preNet < 0 && <TrendingDown size={18} color={preColor} />}
-                      <span style={{ fontSize: 13, color: C.muted, fontWeight: 700 }}>本日の収支</span>
+                  <>
+                    <div className="rounded-xl px-4 py-3 flex items-center justify-between" style={{ background: preBg, border: `1px solid ${preColor === C.paper ? C.line : preColor}` }}>
+                      <div className="flex items-center gap-2">
+                        {preNet > 0 && <TrendingUp size={18} color={preColor} />}
+                        {preNet < 0 && <TrendingDown size={18} color={preColor} />}
+                        <span style={{ fontSize: 13, color: C.muted, fontWeight: 700 }}>本日の収支</span>
+                      </div>
+                      <span style={{ fontFamily: FONT_MONO, fontSize: 24, fontWeight: 800, color: preColor, letterSpacing: -0.5 }}>
+                        {preNet >= 0 ? "+" : ""}{yen(preNet)}
+                      </span>
                     </div>
-                    <span style={{ fontFamily: FONT_MONO, fontSize: 24, fontWeight: 800, color: preColor, letterSpacing: -0.5 }}>
-                      {preNet >= 0 ? "+" : ""}{yen(preNet)}
-                    </span>
-                  </div>
+                    <div className="rounded-xl px-4 py-2 flex flex-col gap-1" style={{ background: C.surfaceAlt, border: `1px solid ${C.gold}` }}>
+                      <div className="flex items-center justify-between">
+                        <span style={{ fontSize: 13, color: C.paper, fontWeight: 700 }}>💴 本日の支払額</span>
+                        <span style={{ fontFamily: FONT_MONO, fontSize: 20, fontWeight: 800, color: C.gold }}>
+                          {yen(paidAmount)}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: 10, color: C.muted, fontFamily: FONT_MONO, textAlign: "right" }}>
+                        売{yen(totals.totalSpent)} + 持{yen(totals.cardPayout)} − 現{yen(totals.cashPayout)}
+                      </div>
+                    </div>
+                  </>
                 );
               })()
             ) : (
@@ -5269,7 +5288,8 @@ function SessionCard({ session, oripa, fullLog, staff = [], onDraw, onWin, onHaz
                 oripa={oripa}
                 currentPrepaid={spent}
                 totalSpent={totals.totalSpent}
-                totalPayout={totals.totalPayout}
+                cashPayout={totals.cashPayout}
+                cardPayout={totals.cardPayout}
                 onAdd={(amt) => onAddPrepaid && onAddPrepaid(amt)}
                 onSet={(amt) => onSetPrepaid && onSetPrepaid(amt)}
               />
