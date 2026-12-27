@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- BUILD: 2026-12-27T21:11:20+09:00 -->
+<!-- BUILD: 2026-12-27T21:17:43+09:00 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>トレぴ店舗管理システム</title>
@@ -45,7 +45,7 @@
   // ============================================================
   // BUILD_TIME — 新しい HTML をビルドするたび書き換わる
   // ============================================================
-  var BUILD_TIME = "2026-12-27T21:11:20+09:00";
+  var BUILD_TIME = "2026-12-27T21:17:43+09:00";
   window.__APP_BUILD_TIME = BUILD_TIME;
 
   // 【セーフティ】排出済切替は毎起動 OFF から始める(お客様の前で開いた時に誤って ON のままにならないよう)
@@ -3966,6 +3966,7 @@ function StoreShell({
           attendanceApprovals={attendanceApprovals}
           approveAttendance={approveAttendance}
           unapproveAttendance={unapproveAttendance}
+          staffCompensation={staffCompensation}
         />
       )}
       {storeSubTab === "buyback" && (
@@ -8467,7 +8468,7 @@ function OripaEditCard({ oripa, fullLog, expanded, onToggle, updateOripa, delete
 // ============================================================
 // STAFF (public) SHIFT + TIMECLOCK
 // ============================================================
-function StaffShift({ staff, addStaff, shiftRequests, submitShiftRequest, confirmedShifts, timePunches, punch, storeGeo }) {
+function StaffShift({ staff, addStaff, shiftRequests, submitShiftRequest, confirmedShifts, timePunches, punch, storeGeo, staffCompensation = {} }) {
   const [subTab, setSubTab] = useState("clock"); // clock | submit | view
 
   return (
@@ -8499,7 +8500,7 @@ function StaffShift({ staff, addStaff, shiftRequests, submitShiftRequest, confir
       {subTab === "submit" && (
         <ShiftSubmit staff={staff} shiftRequests={shiftRequests} submitShiftRequest={submitShiftRequest} onSubmitted={() => setSubTab("view")} />
       )}
-      {subTab === "view" && <ConfirmedShiftView confirmedShifts={confirmedShifts} />}
+      {subTab === "view" && <ConfirmedShiftView confirmedShifts={confirmedShifts} staff={staff} staffCompensation={staffCompensation} />}
     </div>
   );
 }
@@ -8932,7 +8933,7 @@ function ShiftSubmit({ staff, shiftRequests, submitShiftRequest, onSubmitted }) 
   );
 }
 
-function ConfirmedShiftView({ confirmedShifts }) {
+function ConfirmedShiftView({ confirmedShifts, staff = [], staffCompensation = {} }) {
   // 月間カレンダー形式で表示。全確定シフトの entries を1つの日付マップに統合して、月を切り替えて閲覧できる。
   const today = todayKey();
   const [year, setYear] = useState(() => new Date().getFullYear());
@@ -9402,6 +9403,120 @@ function ConfirmedShiftView({ confirmedShifts }) {
               <div style={{ fontSize: 18, color: "#666", fontWeight: 700, marginBottom: 20 }}>{year}年 {month + 1}月 {halfLabel}</div>
               {exStaff.length === 0 ? (
                 <div style={{ padding: 60, color: "#888", textAlign: "center", fontSize: 18 }}>この期間のシフトはありません</div>
+              ) : exportStaff ? (
+                /* ============== 個別スタッフ表示: リスト形式 ============== */
+                (() => {
+                  // そのスタッフの全シフトを日付順に列挙
+                  const dayNames = ["日", "月", "火", "水", "木", "金", "土"];
+                  const shiftRows = [];
+                  exDates.forEach((dk) => {
+                    const [y, m, d] = dk.split("-").map(Number);
+                    const dow = new Date(y, m - 1, d).getDay();
+                    const entries = (byDate[dk] || [])
+                      .filter((e) => e.staffName === exportStaff && (e.start || e.end))
+                      .sort((a, b) => (a.start || "").localeCompare(b.start || ""));
+                    if (entries.length === 0) return;
+                    entries.forEach((e) => {
+                      // そのシフトの時間 (時間)
+                      let hours = 0, night = 0;
+                      if (e.start && e.end) {
+                        const [sh, sm] = e.start.split(":").map(Number);
+                        const [eh, em] = e.end.split(":").map(Number);
+                        let s = sh + sm / 60; let eHour = eh + em / 60;
+                        if (eHour <= s) eHour += 24;
+                        hours = eHour - s;
+                        const windows = [[-2, 5], [22, 29], [46, 53]];
+                        for (const [ns, ne] of windows) {
+                          night += Math.max(0, Math.min(eHour, ne) - Math.max(s, ns));
+                        }
+                      }
+                      shiftRows.push({ dk, m, d, dow, start: e.start, end: e.end, hours, night });
+                    });
+                  });
+                  const totalHours = shiftRows.reduce((a, r) => a + r.hours, 0);
+                  const totalNight = shiftRows.reduce((a, r) => a + r.night, 0);
+                  // 時給検索: 名前 → staff.id → staffCompensation
+                  const staffRec = (staff || []).find((s) => s.name === exportStaff);
+                  const compRec = staffRec ? (staffCompensation || {})[staffRec.id] : null;
+                  const hourlyWage = compRec ? (Number(compRec.hourlyWage) || 0) : 0;
+                  // 合計金額 = 時給 × 全時間 + 時給 × 深夜時間 × 0.25 (深夜割増25%)
+                  const basePay = hourlyWage * totalHours;
+                  const nightBonus = hourlyWage * totalNight * 0.25;
+                  const totalPay = basePay + nightBonus;
+                  return (
+                    <>
+                      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                        {shiftRows.length === 0 ? (
+                          <div style={{ padding: 40, color: "#888", textAlign: "center", fontSize: 16 }}>この期間のシフトはありません</div>
+                        ) : shiftRows.map((r, i) => (
+                          <div key={`${r.dk}-${i}`} style={{
+                            display: "grid",
+                            gridTemplateColumns: "140px 60px 1fr 120px 100px",
+                            alignItems: "center",
+                            gap: 12,
+                            background: "#fff",
+                            borderLeft: `4px solid ${r.dow === 0 ? "#c0392b" : r.dow === 6 ? "#2874a6" : "#d4a944"}`,
+                            borderRadius: 6,
+                            padding: "12px 16px",
+                            boxShadow: "0 1px 2px rgba(0,0,0,0.04)",
+                          }}>
+                            <div style={{ fontSize: 20, fontWeight: 800, fontFamily: "JetBrains Mono, monospace", color: "#1a1a1a" }}>
+                              {r.m}月{r.d}日
+                            </div>
+                            <div style={{ fontSize: 18, fontWeight: 700, color: r.dow === 0 ? "#c0392b" : r.dow === 6 ? "#2874a6" : "#666", textAlign: "center" }}>
+                              ({dayNames[r.dow]})
+                            </div>
+                            <div style={{ fontSize: 22, fontWeight: 800, fontFamily: "JetBrains Mono, monospace", color: "#a37800" }}>
+                              {r.start} 〜 {r.end}
+                            </div>
+                            <div style={{ fontSize: 15, fontFamily: "JetBrains Mono, monospace", color: "#1e6f3e", textAlign: "right", fontWeight: 700 }}>
+                              {r.hours.toFixed(1)} h
+                            </div>
+                            <div style={{ fontSize: 13, fontFamily: "JetBrains Mono, monospace", color: r.night > 0 ? "#a37800" : "#bbb", textAlign: "right", fontWeight: 700 }}>
+                              深夜 {r.night.toFixed(1)} h
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                      {/* 合計 */}
+                      <div style={{ marginTop: 28, background: "#22262f", color: "#f5f3ee", borderRadius: 12, padding: 24 }}>
+                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 24, marginBottom: hourlyWage > 0 ? 20 : 0 }}>
+                          <div style={{ textAlign: "center" }}>
+                            <div style={{ fontSize: 14, color: "#c7c4bb", fontWeight: 700 }}>合計時間数</div>
+                            <div style={{ fontSize: 36, fontWeight: 900, color: "#d4a944", fontFamily: "JetBrains Mono, monospace", marginTop: 4 }}>{totalHours.toFixed(1)} h</div>
+                          </div>
+                          <div style={{ textAlign: "center" }}>
+                            <div style={{ fontSize: 14, color: "#c7c4bb", fontWeight: 700 }}>深夜時間数</div>
+                            <div style={{ fontSize: 36, fontWeight: 900, color: "#d4a944", fontFamily: "JetBrains Mono, monospace", marginTop: 4 }}>{totalNight.toFixed(1)} h</div>
+                          </div>
+                          <div style={{ textAlign: "center" }}>
+                            <div style={{ fontSize: 14, color: "#c7c4bb", fontWeight: 700 }}>出勤日数</div>
+                            <div style={{ fontSize: 36, fontWeight: 900, color: "#d4a944", fontFamily: "JetBrains Mono, monospace", marginTop: 4 }}>{new Set(shiftRows.map((r) => r.dk)).size} 日</div>
+                          </div>
+                        </div>
+                        {hourlyWage > 0 ? (
+                          <div style={{ paddingTop: 20, borderTop: "1px dashed rgba(217,212,199,0.3)" }}>
+                            <div style={{ fontSize: 13, color: "#c7c4bb", fontFamily: "JetBrains Mono, monospace", marginBottom: 6 }}>
+                              時給 ¥{hourlyWage.toLocaleString()} × {totalHours.toFixed(1)}h = ¥{Math.round(basePay).toLocaleString()}
+                              {totalNight > 0 && ` + 深夜割増(25%) ¥${Math.round(nightBonus).toLocaleString()}`}
+                            </div>
+                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", background: "rgba(212,169,68,0.15)", border: "1px solid #d4a944", borderRadius: 10, padding: "16px 20px" }}>
+                              <span style={{ fontSize: 18, color: "#f5f3ee", fontWeight: 700 }}>💴 合計金額</span>
+                              <span style={{ fontSize: 42, fontWeight: 900, color: "#d4a944", fontFamily: "JetBrains Mono, monospace", letterSpacing: -0.5 }}>
+                                ¥{Math.round(totalPay).toLocaleString()}
+                              </span>
+                            </div>
+                          </div>
+                        ) : (
+                          <div style={{ paddingTop: 16, borderTop: "1px dashed rgba(217,212,199,0.3)", textAlign: "center", fontSize: 12, color: "#c7c4bb" }}>
+                            ※ このスタッフの時給が未登録のため、合計金額は表示されません (スタッフ管理で時給を設定してください)
+                          </div>
+                        )}
+                      </div>
+                      <div style={{ marginTop: 16, fontSize: 11, color: "#888" }}>深夜時間 = 22:00〜翌5:00 の重なり / 深夜割増 = 深夜時間 × 時給 × 25%</div>
+                    </>
+                  );
+                })()
               ) : (
                 <>
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(7, 1fr)", gap: 6 }}>
@@ -9839,9 +9954,9 @@ function ShiftRequestList({ shiftRequests, deleteShiftRequest, publishConfirmedS
   );
 }
 
-function ConfirmedShiftList({ confirmedShifts }) {
+function ConfirmedShiftList({ confirmedShifts, staff = [], staffCompensation = {} }) {
   // 旧実装は periodStart ごとに期間カードを出していたが、月間カレンダーに統合した。
-  return <ConfirmedShiftView confirmedShifts={confirmedShifts} />;
+  return <ConfirmedShiftView confirmedShifts={confirmedShifts} staff={staff} staffCompensation={staffCompensation} />;
 }
 
 function PunchLog({ timePunches, staff, managerPunch, deletePunch }) {
@@ -10941,7 +11056,7 @@ function buildDailyReportHTML({ dateKey, oripaList, logsById, sessions, expenses
 // STORE-side shift: contains staff-facing (punch/submit/view confirmed)
 // AND manager-facing (requests/confirmed/punchLog/settings)
 // ============================================================
-function StoreShiftAll({ staff, addStaff, updateStaff, deleteStaff, shiftRequests, submitShiftRequest, deleteShiftRequest, confirmedShifts, publishConfirmedShift, updateConfirmedShift, timePunches, punch, managerPunch, deletePunch, storeGeo, saveStoreGeo, hideStaffCrud, adminUnlocked, attendanceApprovals, approveAttendance, unapproveAttendance }) {
+function StoreShiftAll({ staff, addStaff, updateStaff, deleteStaff, shiftRequests, submitShiftRequest, deleteShiftRequest, confirmedShifts, publishConfirmedShift, updateConfirmedShift, timePunches, punch, managerPunch, deletePunch, storeGeo, saveStoreGeo, hideStaffCrud, adminUnlocked, attendanceApprovals, approveAttendance, unapproveAttendance, staffCompensation = {} }) {
   const [seg, setSeg] = useState("clock"); // clock | submit | confirmed | manage
   return (
     <div className="flex flex-col gap-3">
@@ -10965,7 +11080,7 @@ function StoreShiftAll({ staff, addStaff, updateStaff, deleteStaff, shiftRequest
       {seg === "clock" && <PunchClock staff={staff} addStaff={addStaff} timePunches={timePunches} punch={punch} storeGeo={storeGeo} />}
       {seg === "submit" && <ShiftSubmit staff={staff} shiftRequests={shiftRequests} submitShiftRequest={submitShiftRequest} />}
       {seg === "confirmed" && (
-        <ConfirmedShiftView confirmedShifts={confirmedShifts} />
+        <ConfirmedShiftView confirmedShifts={confirmedShifts} staff={staff} staffCompensation={staffCompensation} />
       )}
       {seg === "manage" && (
         <ShiftManage
@@ -11544,7 +11659,7 @@ function StaffShiftZone({ staff, addStaff, shiftRequests, submitShiftRequest, co
 
       {tab === "clock" && <PunchClock staff={staff} addStaff={addStaff} timePunches={timePunches} punch={punch} storeGeo={storeGeo} />}
       {tab === "submit" && <ShiftSubmit staff={staff} shiftRequests={shiftRequests} submitShiftRequest={submitShiftRequest} onSubmitted={() => setTab("confirmed")} />}
-      {tab === "confirmed" && <ConfirmedShiftView confirmedShifts={confirmedShifts} />}
+      {tab === "confirmed" && <ConfirmedShiftView confirmedShifts={confirmedShifts} staff={staff} staffCompensation={staffCompensation} />}
       {tab === "oripa" && <StaffOripaReadOnly oripaList={oripaList} logsById={logsById} />}
     </div>
   );
@@ -11700,7 +11815,7 @@ function StaffOripaReadOnly({ oripaList, logsById }) {
 // ============================================================
 // ADMIN SHIFT ZONE: shown inside 777 store when admin unlocked
 // ============================================================
-function AdminShiftZone({ staff, addStaff, updateStaff, deleteStaff, shiftRequests, deleteShiftRequest, confirmedShifts, publishConfirmedShift, updateConfirmedShift, timePunches, managerPunch, deletePunch, storeGeo, saveStoreGeo, attendanceApprovals, approveAttendance, unapproveAttendance }) {
+function AdminShiftZone({ staff, addStaff, updateStaff, deleteStaff, shiftRequests, deleteShiftRequest, confirmedShifts, publishConfirmedShift, updateConfirmedShift, timePunches, managerPunch, deletePunch, storeGeo, saveStoreGeo, attendanceApprovals, approveAttendance, unapproveAttendance, staffCompensation = {} }) {
   const [seg, setSeg] = useState("confirmed");
   return (
     <div className="flex flex-col gap-3">
@@ -11723,7 +11838,7 @@ function AdminShiftZone({ staff, addStaff, updateStaff, deleteStaff, shiftReques
         ))}
       </div>
       {seg === "confirmed" && (
-        <ConfirmedShiftView confirmedShifts={confirmedShifts} />
+        <ConfirmedShiftView confirmedShifts={confirmedShifts} staff={staff} staffCompensation={staffCompensation} />
       )}
       {seg === "requests" && (
         <ShiftRequestList
