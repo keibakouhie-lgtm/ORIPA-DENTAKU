@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- BUILD: 2026-12-11T00:52:48+09:00 -->
+<!-- BUILD: 2026-12-27T21:11:20+09:00 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>トレぴ店舗管理システム</title>
@@ -45,7 +45,7 @@
   // ============================================================
   // BUILD_TIME — 新しい HTML をビルドするたび書き換わる
   // ============================================================
-  var BUILD_TIME = "2026-12-11T00:52:48+09:00";
+  var BUILD_TIME = "2026-12-27T21:11:20+09:00";
   window.__APP_BUILD_TIME = BUILD_TIME;
 
   // 【セーフティ】排出済切替は毎起動 OFF から始める(お客様の前で開いた時に誤って ON のままにならないよう)
@@ -9034,6 +9034,8 @@ function ConfirmedShiftView({ confirmedShifts }) {
 
   // 出力オーバーレイ表示状態: null or "first"/"second"
   const [exportHalf, setExportHalf] = useState(null);
+  // 個別スタッフ出力: null = 全員、スタッフ名 = そのスタッフのみ
+  const [exportStaff, setExportStaff] = useState(null);
   const exportRef = useRef(null);
 
   // 【PDF/CSV出力】前半(1-15日) または 後半(16-末) のシフト表を出力
@@ -9078,7 +9080,8 @@ function ConfirmedShiftView({ confirmedShifts }) {
       const canvas = await h2c(exportRef.current, { backgroundColor: "#f5f3ee", scale: 2, useCORS: true });
       const link = document.createElement("a");
       const halfLabel2 = exportHalf === "first" ? "前半" : "後半";
-      link.download = `確定シフト_${year}-${String(month + 1).padStart(2, "0")}_${halfLabel2}.png`;
+      const staffSuffix = exportStaff ? `_${exportStaff}` : "";
+      link.download = `確定シフト_${year}-${String(month + 1).padStart(2, "0")}_${halfLabel2}${staffSuffix}.png`;
       link.href = canvas.toDataURL("image/png");
       document.body.appendChild(link);
       link.click();
@@ -9353,17 +9356,49 @@ function ConfirmedShiftView({ confirmedShifts }) {
           });
           return { name, total, night, days, rest: exDates.length - days };
         });
+        // スタッフフィルタ適用後の表示用 totals (個別選択時はそのスタッフだけ)
+        const visibleStaffTotals = exportStaff
+          ? exStaffTotals.filter((s) => s.name === exportStaff)
+          : exStaffTotals;
         return (
           <div className="__shift_export_overlay__" style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.8)", zIndex: 999, display: "flex", flexDirection: "column", padding: 12, overflow: "auto" }}>
             <div className="flex items-center justify-between" style={{ background: C.gold, padding: "8px 12px", borderRadius: 8, marginBottom: 12, color: C.ink, position: "sticky", top: 0, zIndex: 2 }}>
-              <span style={{ fontWeight: 800, fontSize: 14 }}>📅 {year}年{month + 1}月 {halfLabel}</span>
+              <span style={{ fontWeight: 800, fontSize: 14 }}>📅 {year}年{month + 1}月 {halfLabel}{exportStaff ? ` · ${exportStaff}` : " · 全員"}</span>
               <div className="flex gap-2">
                 <button onClick={savePNG} className="press rounded-md px-3 py-1.5" style={{ background: C.ink, color: C.gold, fontSize: 13, fontWeight: 800, border: "none" }}>📷 画像保存</button>
-                <button onClick={() => setExportHalf(null)} className="press rounded-md px-3 py-1.5" style={{ background: "transparent", color: C.ink, fontSize: 12, fontWeight: 700, border: `1px solid ${C.ink}` }}>✕ 閉じる</button>
+                <button onClick={() => { setExportHalf(null); setExportStaff(null); }} className="press rounded-md px-3 py-1.5" style={{ background: "transparent", color: C.ink, fontSize: 12, fontWeight: 700, border: `1px solid ${C.ink}` }}>✕ 閉じる</button>
               </div>
             </div>
+            {/* スタッフフィルタチップ: 全員 / 各スタッフ */}
+            {exStaff.length > 0 && (
+              <div className="flex flex-wrap gap-1.5" style={{ background: "rgba(255,255,255,0.08)", padding: 8, borderRadius: 8, marginBottom: 12 }}>
+                <button
+                  onClick={() => setExportStaff(null)}
+                  className="press rounded-md px-3 py-1.5"
+                  style={{
+                    background: exportStaff === null ? C.gold : "transparent",
+                    color: exportStaff === null ? C.ink : C.paper,
+                    border: `1px solid ${exportStaff === null ? C.gold : "rgba(255,255,255,0.3)"}`,
+                    fontSize: 12, fontWeight: 700,
+                  }}
+                >👥 全員</button>
+                {exStaff.map((name) => (
+                  <button
+                    key={name}
+                    onClick={() => setExportStaff(name)}
+                    className="press rounded-md px-3 py-1.5"
+                    style={{
+                      background: exportStaff === name ? C.gold : "transparent",
+                      color: exportStaff === name ? C.ink : C.paper,
+                      border: `1px solid ${exportStaff === name ? C.gold : "rgba(255,255,255,0.3)"}`,
+                      fontSize: 12, fontWeight: 700,
+                    }}
+                  >{name}</button>
+                ))}
+              </div>
+            )}
             <div ref={exportRef} style={{ background: "#f5f3ee", padding: 24, borderRadius: 12, color: "#1a1a1a", fontFamily: "Zen Kaku Gothic New, sans-serif", minWidth: 800 }}>
-              <h1 style={{ fontSize: 32, margin: "0 0 6px", fontWeight: 800, letterSpacing: -0.5 }}>📅 確定シフト</h1>
+              <h1 style={{ fontSize: 32, margin: "0 0 6px", fontWeight: 800, letterSpacing: -0.5 }}>📅 確定シフト{exportStaff ? ` · ${exportStaff}` : ""}</h1>
               <div style={{ fontSize: 18, color: "#666", fontWeight: 700, marginBottom: 20 }}>{year}年 {month + 1}月 {halfLabel}</div>
               {exStaff.length === 0 ? (
                 <div style={{ padding: 60, color: "#888", textAlign: "center", fontSize: 18 }}>この期間のシフトはありません</div>
@@ -9381,7 +9416,11 @@ function ConfirmedShiftView({ confirmedShifts }) {
                       const bg = isTodayCell ? "#fff6d6" : dow === 0 ? "#fbf0f0" : dow === 6 ? "#eef5fa" : "#fafafa";
                       const border = isTodayCell ? "2px solid #d4a944" : "2px solid #e5e5e5";
                       const dateColor = dow === 0 ? "#c0392b" : dow === 6 ? "#2874a6" : "#1a1a1a";
-                      const entries = (byDate[dk] || []).slice().sort((a, b) => (a.start || "").localeCompare(b.start || "")).filter((e) => e.start || e.end);
+                      const entries = (byDate[dk] || [])
+                        .slice()
+                        .sort((a, b) => (a.start || "").localeCompare(b.start || ""))
+                        .filter((e) => e.start || e.end)
+                        .filter((e) => !exportStaff || e.staffName === exportStaff);
                       return (
                         <div key={dk} style={{ background: bg, border, borderRadius: 8, minHeight: 160, padding: "10px 8px", display: "flex", flexDirection: "column", gap: 4 }}>
                           <div style={{ fontSize: 22, fontWeight: 800, fontFamily: "JetBrains Mono, monospace", lineHeight: 1, marginBottom: 4, color: dateColor }}>{d}</div>
@@ -9390,8 +9429,10 @@ function ConfirmedShiftView({ confirmedShifts }) {
                           ) : (
                             entries.map((e, ei) => (
                               <div key={ei} style={{ background: "#fff", borderLeft: "4px solid #d4a944", borderRadius: 4, padding: "6px 8px", marginBottom: 4, boxShadow: "0 1px 2px rgba(0,0,0,0.05)" }}>
-                                <div style={{ fontSize: 15, fontWeight: 800, lineHeight: 1.2, color: "#1a1a1a" }}>{e.staffName}</div>
-                                <div style={{ fontSize: 13, fontWeight: 700, color: "#a37800", fontFamily: "JetBrains Mono, monospace", marginTop: 2 }}>{e.start}-{e.end}</div>
+                                {!exportStaff && (
+                                  <div style={{ fontSize: 15, fontWeight: 800, lineHeight: 1.2, color: "#1a1a1a" }}>{e.staffName}</div>
+                                )}
+                                <div style={{ fontSize: exportStaff ? 16 : 13, fontWeight: 700, color: "#a37800", fontFamily: "JetBrains Mono, monospace", marginTop: exportStaff ? 0 : 2 }}>{e.start}-{e.end}</div>
                               </div>
                             ))
                           )}
@@ -9412,7 +9453,7 @@ function ConfirmedShiftView({ confirmedShifts }) {
                       </tr>
                     </thead>
                     <tbody>
-                      {exStaffTotals.map((s) => (
+                      {visibleStaffTotals.map((s) => (
                         <tr key={s.name}>
                           <td style={{ borderBottom: "1px solid #eee", padding: "12px 10px", fontSize: 18, fontWeight: 800 }}>{s.name}</td>
                           <td style={{ borderBottom: "1px solid #eee", padding: "12px 10px", fontFamily: "JetBrains Mono", textAlign: "right", fontWeight: 700 }}>{(s.total - s.night).toFixed(1)} 時間</td>
