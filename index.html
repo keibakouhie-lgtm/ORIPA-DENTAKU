@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- BUILD: 2026-12-28T14:08:57+09:00 -->
+<!-- BUILD: 2026-12-28T14:26:01+09:00 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>トレぴ店舗管理システム</title>
@@ -45,7 +45,7 @@
   // ============================================================
   // BUILD_TIME — 新しい HTML をビルドするたび書き換わる
   // ============================================================
-  var BUILD_TIME = "2026-12-28T14:08:57+09:00";
+  var BUILD_TIME = "2026-12-28T14:26:01+09:00";
   window.__APP_BUILD_TIME = BUILD_TIME;
 
   // 【セーフティ】排出済切替は毎起動 OFF から始める(お客様の前で開いた時に誤って ON のままにならないよう)
@@ -9041,8 +9041,8 @@ function ConfirmedShiftView({ confirmedShifts, staff = [], staffCompensation = {
 
   // 【PDF/CSV出力】前半(1-15日) または 後半(16-末) のシフト表を出力
   const buildShiftMatrix = (halfKey) => {
-    // halfKey: "first" (1-15) or "second" (16-末)
-    const startD = halfKey === "first" ? 1 : 16;
+    // halfKey: "first" (1-15) / "second" (16-末) / "all" (1-末)
+    const startD = halfKey === "second" ? 16 : 1;
     const endD = halfKey === "first" ? Math.min(15, daysInMonth) : daysInMonth;
     const dates = [];
     for (let d = startD; d <= endD; d++) {
@@ -9080,7 +9080,7 @@ function ConfirmedShiftView({ confirmedShifts, staff = [], staffCompensation = {
       const h2c = await loadHtml2Canvas();
       const canvas = await h2c(exportRef.current, { backgroundColor: "#f5f3ee", scale: 2, useCORS: true });
       const link = document.createElement("a");
-      const halfLabel2 = exportHalf === "first" ? "前半" : "後半";
+      const halfLabel2 = exportHalf === "first" ? "前半" : exportHalf === "second" ? "後半" : "全月";
       const staffSuffix = exportStaff ? `_${exportStaff}` : "";
       link.download = `確定シフト_${year}-${String(month + 1).padStart(2, "0")}_${halfLabel2}${staffSuffix}.png`;
       link.href = canvas.toDataURL("image/png");
@@ -9157,12 +9157,13 @@ function ConfirmedShiftView({ confirmedShifts, staff = [], staffCompensation = {
       <div className="flex justify-center flex-wrap gap-1.5">
         <button onClick={goToday} className="press rounded-md px-3 py-1" style={{ border: `1px solid ${C.gold}`, color: C.gold, fontSize: 11, fontWeight: 700 }}>今月に戻る</button>
       </div>
-      {/* カレンダー出力 (前半 / 後半) */}
+      {/* カレンダー出力 (前半 / 後半 / 全月) */}
       <div className="rounded-lg p-2.5 flex flex-col gap-1.5" style={{ background: C.surfaceAlt, border: `1px solid ${C.line}` }}>
         <div style={{ fontSize: 11, color: C.muted, fontWeight: 700, textAlign: "center" }}>📅 シフトカレンダー出力</div>
-        <div className="grid grid-cols-2 gap-1.5">
-          <button onClick={() => exportShiftPDF("first")} className="press rounded-md py-2" style={{ background: C.gold, color: C.ink, fontSize: 12, fontWeight: 700, border: "none" }}>📅 前半シフト表示</button>
-          <button onClick={() => exportShiftPDF("second")} className="press rounded-md py-2" style={{ background: C.gold, color: C.ink, fontSize: 12, fontWeight: 700, border: "none" }}>📅 後半シフト表示</button>
+        <div className="grid grid-cols-3 gap-1.5">
+          <button onClick={() => exportShiftPDF("first")} className="press rounded-md py-2" style={{ background: C.gold, color: C.ink, fontSize: 11, fontWeight: 700, border: "none" }}>📅 前半</button>
+          <button onClick={() => exportShiftPDF("second")} className="press rounded-md py-2" style={{ background: C.gold, color: C.ink, fontSize: 11, fontWeight: 700, border: "none" }}>📅 後半</button>
+          <button onClick={() => exportShiftPDF("all")} className="press rounded-md py-2" style={{ background: C.gold, color: C.ink, fontSize: 11, fontWeight: 700, border: "none" }}>📅 全月</button>
         </div>
         <div style={{ fontSize: 10, color: C.muted, textAlign: "center", marginTop: 2 }}>
           ※ 表示後、📷 画像保存 ボタンでダウンロード
@@ -9330,7 +9331,7 @@ function ConfirmedShiftView({ confirmedShifts, staff = [], staffCompensation = {
       {/* シフト出力オーバーレイ (前半/後半のカレンダー表示 + 画像保存) */}
       {exportHalf && (() => {
         const { dates: exDates, staffOrder: exStaff } = buildShiftMatrix(exportHalf);
-        const halfLabel = exportHalf === "first" ? "前半(1-15日)" : `後半(16-${daysInMonth}日)`;
+        const halfLabel = exportHalf === "first" ? "前半(1-15日)" : exportHalf === "second" ? `後半(16-${daysInMonth}日)` : `全月(1-${daysInMonth}日)`;
         // カレンダー形式: 7列(日〜土) × 必要行数
         const [fy, fm, fd] = exDates[0].split("-").map(Number);
         const firstDowEx = new Date(fy, fm - 1, fd).getDay();
