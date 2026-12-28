@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- BUILD: 2026-12-27T21:17:43+09:00 -->
+<!-- BUILD: 2026-12-28T14:08:57+09:00 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>トレぴ店舗管理システム</title>
@@ -45,7 +45,7 @@
   // ============================================================
   // BUILD_TIME — 新しい HTML をビルドするたび書き換わる
   // ============================================================
-  var BUILD_TIME = "2026-12-27T21:17:43+09:00";
+  var BUILD_TIME = "2026-12-28T14:08:57+09:00";
   window.__APP_BUILD_TIME = BUILD_TIME;
 
   // 【セーフティ】排出済切替は毎起動 OFF から始める(お客様の前で開いた時に誤って ON のままにならないよう)
@@ -9719,15 +9719,15 @@ function ShiftRequestList({ shiftRequests, deleteShiftRequest, publishConfirmedS
   const dateKeyOfDay = (d) => `${year}-${String(month + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
 
   // 全エントリを「日付 → entries」マップにまとめる (periodStart は背後で管理、ユーザーには見せない)
+  // __periodStart と __bucketIdx (bucket.entries 内の正確なインデックス) を付与して更新/削除で使う
   const entriesByDate = useMemo(() => {
     const m = {};
     (confirmedShifts || []).forEach((cs) => {
-      (cs.entries || []).forEach((e) => {
+      (cs.entries || []).forEach((e, bucketIdx) => {
         if (!e || !e.date) return;
         if (!(e.start || e.end)) return;
         if (!m[e.date]) m[e.date] = [];
-        // periodStart も記録 (更新時に必要)
-        m[e.date].push({ ...e, __periodStart: cs.periodStart });
+        m[e.date].push({ ...e, __periodStart: cs.periodStart, __bucketIdx: bucketIdx });
       });
     });
     return m;
@@ -9746,6 +9746,9 @@ function ShiftRequestList({ shiftRequests, deleteShiftRequest, publishConfirmedS
   const entriesForDate = (dateKey) => entriesByDate[dateKey] || [];
 
   // 編集ヘルパー: 対象 entry の periodStart にあるバケットを更新
+  // bucket.entries 内の正確なインデックス (__bucketIdx) を使って更新 — 値マッチだと
+  // 同一スタッフ/同日の中抜けシフトで複数エントリが同じ time になった瞬間、
+  // 両方更新されて壊れる問題があったため。
   const updateEntryAt = (dateKey, entryIdx, patch) => {
     const list = entriesForDate(dateKey);
     const target = list[entryIdx];
@@ -9753,13 +9756,9 @@ function ShiftRequestList({ shiftRequests, deleteShiftRequest, publishConfirmedS
     const periodStart = target.__periodStart;
     const bucket = confirmedShifts.find((c) => c.periodStart === periodStart);
     if (!bucket) return;
-    // bucket.entries 内の該当エントリを特定して更新
-    const newEntries = bucket.entries.map((e) => {
-      if (e.date === target.date && e.staffId === target.staffId && e.start === target.start && e.end === target.end) {
-        return { ...e, ...patch };
-      }
-      return e;
-    });
+    const bi = target.__bucketIdx;
+    if (bi == null || bi < 0 || bi >= bucket.entries.length) return;
+    const newEntries = bucket.entries.map((e, i) => (i === bi ? { ...e, ...patch } : e));
     updateConfirmedShift(periodStart, newEntries);
   };
 
@@ -9770,9 +9769,9 @@ function ShiftRequestList({ shiftRequests, deleteShiftRequest, publishConfirmedS
     const periodStart = target.__periodStart;
     const bucket = confirmedShifts.find((c) => c.periodStart === periodStart);
     if (!bucket) return;
-    const newEntries = bucket.entries.filter((e) => {
-      return !(e.date === target.date && e.staffId === target.staffId && e.start === target.start && e.end === target.end);
-    });
+    const bi = target.__bucketIdx;
+    if (bi == null || bi < 0 || bi >= bucket.entries.length) return;
+    const newEntries = bucket.entries.filter((_e, i) => i !== bi);
     updateConfirmedShift(periodStart, newEntries);
   };
 
@@ -9886,7 +9885,7 @@ function ShiftRequestList({ shiftRequests, deleteShiftRequest, publishConfirmedS
             <div style={{ fontSize: 11, color: C.muted }}>この日のシフトはまだありません。下から追加できます。</div>
           )}
           {entriesForDate(expandedDate).map((row, idx) => (
-            <div key={`${row.staffId}-${row.start}-${row.end}-${idx}`} className="rounded-lg p-2 flex flex-col gap-1.5" style={{ background: C.surfaceAlt, border: `1px solid ${C.line}` }}>
+            <div key={`${row.staffId}-${idx}`} className="rounded-lg p-2 flex flex-col gap-1.5" style={{ background: C.surfaceAlt, border: `1px solid ${C.line}` }}>
               <div className="flex items-center justify-between">
                 <span style={{ fontSize: 13, fontWeight: 700 }}>{row.staffName}</span>
                 <button
