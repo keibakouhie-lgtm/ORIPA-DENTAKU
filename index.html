@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- BUILD: 2026-12-28T19:52:11+09:00 -->
+<!-- BUILD: 2027-01-01T19:26:21+09:00 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>トレぴ店舗管理システム</title>
@@ -45,7 +45,7 @@
   // ============================================================
   // BUILD_TIME — 新しい HTML をビルドするたび書き換わる
   // ============================================================
-  var BUILD_TIME = "2026-12-28T19:52:11+09:00";
+  var BUILD_TIME = "2027-01-01T19:26:21+09:00";
   window.__APP_BUILD_TIME = BUILD_TIME;
 
   // 【セーフティ】排出済切替は毎起動 OFF から始める(お客様の前で開いた時に誤って ON のままにならないよう)
@@ -9868,6 +9868,76 @@ function ShiftRequestList({ shiftRequests, deleteShiftRequest, publishConfirmedS
       <div style={{ fontSize: 11, color: C.muted, lineHeight: 1.5, background: C.surfaceAlt, padding: "6px 10px", borderRadius: 8 }}>
         スタッフが提出したシフトはそのまま反映されています。日付をタップして訂正・削除・追加できます。
       </div>
+
+      {/* 希望提出をカレンダーに再反映 (カレンダーが空でも、下の提出履歴に希望があればここから復活) */}
+      {reqsThisMonth.length > 0 && (() => {
+        // この月の日付に希望を出したが、確定シフトに反映されていないエントリを検出
+        const reflected = new Set();
+        (confirmedShifts || []).forEach((cs) => {
+          (cs.entries || []).forEach((e) => {
+            if (!e || !e.date || !e.staffId) return;
+            if (!(e.start || e.end)) return;
+            const [ey, emo] = e.date.split("-").map(Number);
+            if (ey === year && emo === month + 1) {
+              reflected.add(`${e.staffId}|${e.date}|${e.start}|${e.end}`);
+            }
+          });
+        });
+        let unreflected = 0;
+        reqsThisMonth.forEach((req) => {
+          (req.entries || []).forEach((e) => {
+            if (!e || !e.date) return;
+            if (!(e.start || e.end)) return;
+            const [ey, emo] = e.date.split("-").map(Number);
+            if (ey !== year || emo !== month + 1) return;
+            const key = `${req.staffId}|${e.date}|${e.start || ""}|${e.end || ""}`;
+            if (!reflected.has(key)) unreflected += 1;
+          });
+        });
+        if (unreflected === 0) return null;
+        const syncFromRequests = () => {
+          if (!confirm(`${month + 1}月の希望提出 ${unreflected}件 を確定シフトに反映します。既存のシフトには追加のみ (上書きはしません)。よろしいですか?`)) return;
+          // 月の periodStart (既存バケットを優先、なければ月初)
+          const periodStart = `${year}-${String(month + 1).padStart(2, "0")}-01`;
+          const existing = confirmedShifts.find((c) => c.periodStart === periodStart);
+          const newOnes = [];
+          reqsThisMonth.forEach((req) => {
+            (req.entries || []).forEach((e) => {
+              if (!e || !e.date) return;
+              if (!(e.start || e.end)) return;
+              const [ey, emo] = e.date.split("-").map(Number);
+              if (ey !== year || emo !== month + 1) return;
+              const key = `${req.staffId}|${e.date}|${e.start || ""}|${e.end || ""}`;
+              if (reflected.has(key)) return;
+              newOnes.push({
+                staffId: req.staffId,
+                staffName: req.staffName,
+                date: e.date,
+                start: e.start || "",
+                end: e.end || "",
+                note: e.note || "",
+              });
+              reflected.add(key);
+            });
+          });
+          if (existing) {
+            updateConfirmedShift(periodStart, [...existing.entries, ...newOnes]);
+          } else {
+            publishConfirmedShift(periodStart, newOnes);
+          }
+          alert(`${newOnes.length}件の希望を確定シフトに反映しました。`);
+        };
+        return (
+          <div className="rounded-lg p-2.5 flex items-center justify-between gap-2" style={{ background: "rgba(232,185,75,0.12)", border: `1px solid ${C.gold}` }}>
+            <div style={{ fontSize: 12, color: C.paper, fontWeight: 700 }}>
+              ⚠ 提出はあるがカレンダー未反映: {unreflected}件
+            </div>
+            <button onClick={syncFromRequests} className="press rounded-md px-3 py-1.5" style={{ background: C.gold, color: C.ink, fontSize: 11, fontWeight: 800, border: "none" }}>
+              💾 希望を反映
+            </button>
+          </div>
+        );
+      })()}
 
       {/* カレンダーグリッド */}
       <div>
