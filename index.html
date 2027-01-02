@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- BUILD: 2027-01-01T19:26:21+09:00 -->
+<!-- BUILD: 2027-01-02T10:54:56+09:00 -->
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>トレぴ店舗管理システム</title>
@@ -45,7 +45,7 @@
   // ============================================================
   // BUILD_TIME — 新しい HTML をビルドするたび書き換わる
   // ============================================================
-  var BUILD_TIME = "2027-01-01T19:26:21+09:00";
+  var BUILD_TIME = "2027-01-02T10:54:56+09:00";
   window.__APP_BUILD_TIME = BUILD_TIME;
 
   // 【セーフティ】排出済切替は毎起動 OFF から始める(お客様の前で開いた時に誤って ON のままにならないよう)
@@ -9078,59 +9078,85 @@ function ConfirmedShiftView({ confirmedShifts, staff = [], staffCompensation = {
     if (!exportRef.current) return;
     try {
       const h2c = await loadHtml2Canvas();
-      // モバイルは scale を下げてメモリ・画面クラッシュを回避
+      const el = exportRef.current;
+      // 全体 (表示領域外も含む) を正確に取得。overflow や minWidth によって
+      // offsetWidth ≠ scrollWidth になる事があるので scroll を優先。
+      const fullWidth = Math.max(el.scrollWidth, el.offsetWidth, el.getBoundingClientRect().width);
+      const fullHeight = Math.max(el.scrollHeight, el.offsetHeight, el.getBoundingClientRect().height);
       const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || window.innerWidth < 900;
-      const scale = isMobile ? 1.3 : 2;
-      const canvas = await h2c(exportRef.current, { backgroundColor: "#f5f3ee", scale, useCORS: true });
+      // scale: モバイルはメモリ制約があるので抑えめに。ただし個別モードは幅が狭いので上げる
+      const scale = isMobile ? (exportStaff ? 2 : 1.4) : 2;
+      const canvas = await h2c(el, {
+        backgroundColor: "#f5f3ee",
+        scale,
+        useCORS: true,
+        width: fullWidth,
+        height: fullHeight,
+        windowWidth: fullWidth,
+        windowHeight: fullHeight,
+        scrollX: 0,
+        scrollY: -window.scrollY,
+      });
       const halfLabel2 = exportHalf === "first" ? "前半" : exportHalf === "second" ? "後半" : "全月";
       const staffSuffix = exportStaff ? `_${exportStaff}` : "";
       const fileName = `確定シフト_${year}-${String(month + 1).padStart(2, "0")}_${halfLabel2}${staffSuffix}.png`;
-      // iOS Safari は link.download を無視するので、プレビュー表示に切替
+
+      // canvas → Blob (toDataURL は巨大な base64 でメモリ圧迫するため)
+      const blob = await new Promise((resolve) => {
+        if (canvas.toBlob) canvas.toBlob(resolve, "image/png");
+        else resolve(null);
+      });
+
+      // 【優先1】Web Share API (iOS 15+ Safari / Android Chrome で動作、
+      //         共有シートから「画像を保存」で写真に保存可能)
+      if (blob && navigator.canShare) {
+        try {
+          const file = new File([blob], fileName, { type: "image/png" });
+          if (navigator.canShare({ files: [file] })) {
+            await navigator.share({ files: [file], title: fileName });
+            return;
+          }
+        } catch (shareErr) {
+          // 共有キャンセルは無視、それ以外は下のフォールバックへ
+          if (shareErr && shareErr.name === "AbortError") return;
+        }
+      }
+
+      // 【優先2】Android / デスクトップ: Blob URL で自動ダウンロード
       const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-      if (isIOS) {
-        // 画像を直接オーバーレイに差し込み、ユーザーに「長押しして保存」してもらう
-        const dataUrl = canvas.toDataURL("image/png");
-        const prevWrap = document.createElement("div");
-        prevWrap.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,0.92);z-index:99999;overflow:auto;padding:12px;display:flex;flex-direction:column;align-items:center;gap:10px;";
-        const hint = document.createElement("div");
-        hint.textContent = "👇 画像を長押し → 「写真に保存」 で保存できます";
-        hint.style.cssText = "color:#d4a944;font-size:14px;font-weight:800;text-align:center;padding:10px 14px;background:rgba(0,0,0,0.6);border:1px solid #d4a944;border-radius:10px;font-family:'Zen Kaku Gothic New',sans-serif;";
-        const closeBtn = document.createElement("button");
-        closeBtn.textContent = "✕ 閉じる";
-        closeBtn.style.cssText = "background:#d4a944;color:#1f232c;border:none;padding:10px 18px;border-radius:8px;font-weight:800;font-size:13px;cursor:pointer;";
-        closeBtn.onclick = () => document.body.removeChild(prevWrap);
-        const img = document.createElement("img");
-        img.src = dataUrl;
-        img.alt = fileName;
-        img.style.cssText = "max-width:100%;height:auto;border-radius:8px;box-shadow:0 2px 12px rgba(0,0,0,0.5);";
-        prevWrap.appendChild(hint);
-        prevWrap.appendChild(closeBtn);
-        prevWrap.appendChild(img);
-        document.body.appendChild(prevWrap);
-      } else if (canvas.toBlob) {
-        // Android / デスクトップ: toBlob + createObjectURL でメモリ節約
-        canvas.toBlob((blob) => {
-          if (!blob) { alert("画像生成失敗: blob が作成できませんでした"); return; }
-          const url = URL.createObjectURL(blob);
-          const link = document.createElement("a");
-          link.download = fileName;
-          link.href = url;
-          document.body.appendChild(link);
-          link.click();
-          document.body.removeChild(link);
-          setTimeout(() => URL.revokeObjectURL(url), 1000);
-        }, "image/png");
-      } else {
-        // 最終フォールバック
+      if (blob && !isIOS) {
+        const url = URL.createObjectURL(blob);
         const link = document.createElement("a");
         link.download = fileName;
-        link.href = canvas.toDataURL("image/png");
+        link.href = url;
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        return;
       }
+
+      // 【優先3】iOS で Share API が無い場合: 画像プレビュー → 長押し保存
+      const dataUrl = canvas.toDataURL("image/png");
+      const prevWrap = document.createElement("div");
+      prevWrap.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,0.92);z-index:99999;overflow:auto;padding:12px;padding-top:calc(env(safe-area-inset-top, 0px) + 12px);display:flex;flex-direction:column;align-items:center;gap:10px;";
+      const hint = document.createElement("div");
+      hint.textContent = "👇 画像を長押し → 「写真に保存」 で保存できます";
+      hint.style.cssText = "color:#d4a944;font-size:14px;font-weight:800;text-align:center;padding:10px 14px;background:rgba(0,0,0,0.6);border:1px solid #d4a944;border-radius:10px;font-family:'Zen Kaku Gothic New',sans-serif;position:sticky;top:0;z-index:2;";
+      const closeBtn = document.createElement("button");
+      closeBtn.textContent = "✕ 閉じる";
+      closeBtn.style.cssText = "background:#d4a944;color:#1f232c;border:none;padding:12px 20px;border-radius:8px;font-weight:800;font-size:14px;cursor:pointer;min-height:44px;";
+      closeBtn.onclick = () => document.body.removeChild(prevWrap);
+      const img = document.createElement("img");
+      img.src = dataUrl;
+      img.alt = fileName;
+      img.style.cssText = "max-width:100%;height:auto;border-radius:8px;box-shadow:0 2px 12px rgba(0,0,0,0.5);";
+      prevWrap.appendChild(hint);
+      prevWrap.appendChild(closeBtn);
+      prevWrap.appendChild(img);
+      document.body.appendChild(prevWrap);
     } catch (e) {
-      alert("画像生成失敗: " + (e && e.message) + "\n画面を縮小してから再度お試しください。");
+      alert("画像生成失敗: " + (e && e.message) + "\n※ 全月表示だとメモリ不足になる事があります。前半/後半にして再度お試しください。");
     }
   };
   const printShift = () => {
